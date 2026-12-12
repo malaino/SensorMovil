@@ -3,466 +3,558 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#007aff">
-  <title>SensorMovil → InfluxDB + CSV</title>
+  <title>SensorMovil Pro - Mapa en Vivo</title>
+  
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
   <style>
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 520px; margin: 0 auto; padding: 1rem; padding-bottom: 3rem; background: #fff; color: #000; }
-    h2 { margin-top: 0; font-size: 1.4rem; }
-    button { padding: 0.9rem 1.2rem; font-size: 1rem; margin: 0.4rem 0; width: 100%; border-radius: 10px; border: 1px solid #ccc; background: #f8f8f8; color: #000; font-weight: 500; }
-    button:disabled { opacity: 0.4; }
-    button.primary { background: #007aff; color: white; border-color: #007aff; }
-    button.danger  { background: #ff3b30; color: white; border-color: #ff3b30; }
-    button.success { background: #34c759; color: white; border-color: #34c759; }
-    .card { background: #f5f5f7; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
-    .row { display: flex; justify-content: space-between; padding: 0.35rem 0; font-size: 0.95rem; }
-    .label { color: #666; }
-    .value { font-weight: 600; text-align: right; }
-    select { width: 100%; padding: 0.7rem; font-size: 1rem; border-radius: 10px; border: 1px solid #ccc; margin: 0.4rem 0; background: #fff; }
-    #log { background: #1e1e1e; color: #d4d4d4; padding: 0.6rem; font-size: 0.72rem; height: 160px; overflow-y: auto; white-space: pre-wrap; font-family: monospace; border-radius: 10px; }
-    .ok { color: #4caf50; } .err { color: #f44336; } .info { color: #64b5f6; }
-    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; background: #e0e0e0; }
-    .badge.on { background: #4caf50; color: white; }
-    .label-block { display: block; color: #666; margin-top: 0.6rem; font-size: 0.9rem; }
-    @media (prefers-color-scheme: dark) {
-      body { background: #000; color: #fff; }
-      .card { background: #1c1c1e; }
-      button { background: #2c2c2e; color: #fff; border-color: #3a3a3c; }
-      select { background: #2c2c2e; color: #fff; border-color: #3a3a3c; }
-      .label { color: #999; }
+    :root {
+      --bg-color: #121212; --panel-bg: #1e1e1e; --text-main: #ffffff; --text-muted: #aaaaaa;
+      --primary: #007aff; --success: #34c759; --danger: #ff3b30; --cold: #00e5ff; --hot: #ff3b30; --warning: #ffcc00;
     }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg-color); color: var(--text-main); height: 100vh; overflow: hidden; }
+
+    /* NAVBAR */
+    .navbar { position: absolute; top: 0; left: 0; right: 0; height: 60px; background: rgba(30, 30, 30, 0.9); backdrop-filter: blur(10px); display: flex; align-items: center; justify-content: space-between; padding: 0 20px; z-index: 1000; border-bottom: 1px solid #333; }
+    .navbar h1 { font-size: 1.2rem; font-weight: 600; margin: 0; }
+    .menu-btn { background: none; border: none; color: white; font-size: 1.8rem; cursor: pointer; padding: 5px; }
+    
+    /* INDICADORES */
+    .status-container { display: flex; gap: 15px; align-items: center; }
+    .status-dot { width: 12px; height: 12px; border-radius: 50%; background: #555; display: inline-block; margin-right: 5px; transition: background 0.3s; }
+    .status-dot.connected { background: var(--success); }
+    .status-dot.online { background: var(--success); }
+    .status-dot.offline { background: var(--warning); }
+    .status-text { font-size: 0.8rem; color: var(--text-muted); }
+
+    /* VISTA VISOR */
+    #viewVisor { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; padding-top: 60px; transition: transform 0.3s; }
+    .temp-display { text-align: center; margin: 2rem 0; }
+    .temp-title { font-size: 1.5rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 3px; }
+    .temp-number { font-size: 8rem; font-weight: 800; line-height: 1; text-shadow: 0 0 20px rgba(255,255,255,0.1); transition: color 0.5s; }
+    .temp-unit { font-size: 2rem; color: var(--text-muted); vertical-align: top; }
+    .cold { color: var(--cold); text-shadow: 0 0 30px rgba(0, 229, 255, 0.3); }
+    .ok { color: var(--success); text-shadow: 0 0 30px rgba(52, 199, 89, 0.3); }
+    .hot { color: var(--hot); text-shadow: 0 0 30px rgba(255, 59, 48, 0.3); }
+
+    /* VISTA MAPA */
+    #viewMapa { position: absolute; top: 60px; bottom: 0; left: 0; right: 0; transform: translateY(100%); transition: transform 0.3s; z-index: 500; background: #222; }
+    #viewMapa.active { transform: translateY(0); }
+    #map { width: 100%; height: 100%; }
+
+    /* BOTÓN FLOTANTE (M / T) */
+    .fab { position: absolute; bottom: 30px; right: 30px; width: 60px; height: 60px; border-radius: 50%; background: var(--primary); color: white; border: 2px solid white; font-size: 1.5rem; font-weight: bold; box-shadow: 0 4px 15px rgba(0, 122, 255, 0.4); z-index: 2000; display: flex; justify-content: center; align-items: center; cursor: pointer; transition: transform 0.2s; font-family: monospace; }
+    .fab:active { transform: scale(0.9); }
+
+    /* MENÚ LATERAL */
+    .sidebar { position: absolute; top: 0; right: -100%; width: 350px; max-width: 85vw; height: 100%; background: var(--panel-bg); z-index: 3000; transition: right 0.3s ease-in-out; box-shadow: -5px 0 15px rgba(0,0,0,0.5); display: flex; flex-direction: column; }
+    .sidebar.open { right: 0; }
+    .sidebar-header { padding: 20px; border-bottom: 1px solid #333; display: flex; justify-content: space-between; align-items: center; }
+    .sidebar-content { padding: 20px; overflow-y: auto; flex: 1; }
+    .close-btn { background: none; border: none; color: white; font-size: 1.5rem; cursor: pointer; }
+    
+    .form-group { margin-bottom: 20px; }
+    .form-group label { display: block; font-size: 0.9rem; color: var(--text-muted); margin-bottom: 8px; }
+    .form-group input, .form-group select { width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #444; background: #2c2c2e; color: white; font-size: 1rem; }
+    .btn { padding: 12px; border-radius: 8px; border: none; font-size: 1rem; font-weight: bold; width: 100%; margin-bottom: 10px; cursor: pointer; transition: opacity 0.2s; }
+    .btn:active { opacity: 0.7; }
+    .btn-primary { background: var(--primary); color: white; }
+    .btn-success { background: var(--success); color: white; }
+    .btn-danger { background: var(--danger); color: white; }
+    .btn:disabled { background: #444; color: #888; cursor: not-allowed; }
+    
+    .overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 2500; display: none; opacity: 0; transition: opacity 0.3s; }
+    .overlay.active { display: block; opacity: 1; }
+    
+    .pending-alert { background: rgba(255, 204, 0, 0.2); border: 1px solid var(--warning); color: var(--warning); padding: 8px 12px; border-radius: 8px; font-size: 0.85rem; margin-bottom: 15px; display: none; }
+    .pending-alert.show { display: flex; justify-content: space-between; align-items: center; }
   </style>
 </head>
 <body>
-  <h2>SensorMovil</h2>
 
-  <button id="connectBtn">Conectar al ESP32-C3 (SensorMovil)</button>
-
-  <div class="card">
-    <div class="row">
-      <span class="label">Envío automático</span>
-      <span class="value"><span id="autoBadge" class="badge">parado</span></span>
+  <!-- NAVBAR -->
+  <div class="navbar">
+    <div style="display:flex; align-items:center;">
+      <span id="statusDot" class="status-dot"></span>
+      <h1>SensorMovil Pro</h1>
     </div>
-    <label for="freqSelect" class="label-block">Frecuencia</label>
-    <select id="freqSelect">
-      <option value="5000">Cada 5 segundos</option>
-      <option value="10000">Cada 10 segundos</option>
-      <option value="30000" selected>Cada 30 segundos</option>
-      <option value="60000">Cada 60 segundos</option>
-      <option value="300000">Cada 5 minutos</option>
-    </select>
-    <button id="startBtn" class="primary" disabled>Iniciar envío automático</button>
-    <button id="stopBtn" class="danger" disabled>Detener</button>
-    <button id="readBtn" disabled>Tomar lectura manual y enviar</button>
+    <div class="status-container">
+      <div><span id="netDot" class="status-dot offline"></span><span id="netText" class="status-text">Offline</span></div>
+      <button class="menu-btn" id="openMenuBtn">☰</button>
+    </div>
   </div>
 
-  <div class="card">
-    <div class="row"><span class="label">Temp. superficie (IR)</span><span class="value" id="valTempObj">—</span></div>
-    <div class="row"><span class="label">Temp. ambiente (IR)</span><span class="value" id="valTempAmb">—</span></div>
-    <div class="row"><span class="label">Latitud</span><span class="value" id="valLat">—</span></div>
-    <div class="row"><span class="label">Longitud</span><span class="value" id="valLon">—</span></div>
-    <div class="row"><span class="label">Precisión GPS</span><span class="value" id="valAcc">—</span></div>
-    <div class="row"><span class="label">Estado</span><span class="value" id="valStatus">desconectado</span></div>
-    <div class="row"><span class="label">Último envío</span><span class="value" id="valLast">—</span></div>
-    <div class="row"><span class="label">Envíos OK / fallos</span><span class="value" id="valCounters">0 / 0</span></div>
-    <div class="row"><span class="label">Registros en CSV local</span><span class="value" id="valCsvCount">0</span></div>
+  <!-- VISOR -->
+  <div id="viewVisor">
+    <div class="temp-display">
+      <div class="temp-title">Firme (IR)</div>
+      <div>
+        <span id="valTempObj" class="temp-number cold">--</span>
+        <span class="temp-unit">°C</span>
+      </div>
+    </div>
+    <div class="temp-display" style="margin-top: 0;">
+      <div class="temp-title">Ambiente</div>
+      <div>
+        <span id="valTempAmb" class="temp-number ok" style="font-size: 4rem;">--</span>
+        <span class="temp-unit">°C</span>
+      </div>
+    </div>
+    <button class="fab" id="toggleViewBtn">M</button>
   </div>
 
-  <div class="card">
-    <button id="exportBtn" class="success" disabled>Descargar CSV</button>
-    <button id="clearCsvBtn" class="danger">Borrar registros locales</button>
+  <!-- MAPA -->
+  <div id="viewMapa">
+    <div id="map"></div>
   </div>
 
-  <div id="log"></div>
+  <!-- MENÚ LATERAL -->
+  <div class="overlay" id="overlay"></div>
+  <div class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <h2 style="font-size:1.2rem; margin:0;">Configuración</h2>
+      <button class="close-btn" id="closeMenuBtn">✕</button>
+    </div>
+    <div class="sidebar-content">
+      
+      <div id="pendingAlert" class="pending-alert">
+        <span>⚠️ <b id="pendingCount">0</b> datos pendientes</span>
+        <button id="syncNowBtn" class="btn btn-primary" style="width:auto; padding: 5px 10px; margin:0; font-size:0.8rem;">Subir ahora</button>
+      </div>
+
+      <div class="form-group">
+        <label>Conexión del Sensor</label>
+        <button id="connectBtn" class="btn btn-primary">Conectar Bluetooth</button>
+      </div>
+
+      <div class="form-group">
+        <label>Frecuencia de Captura</label>
+        <select id="captureFreqSelect">
+          <option value="5000" selected>Cada 5 segundos</option>
+          <option value="10000">Cada 10 segundos</option>
+          <option value="30000">Cada 30 segundos</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label>Frecuencia de Envío a Influx</label>
+        <select id="uploadFreqSelect">
+          <option value="30000" selected>Cada 30 segundos</option>
+          <option value="60000">Cada 1 minuto</option>
+          <option value="300000">Cada 5 minutos</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label>Ventana de tiempo en Mapa</label>
+        <select id="mapWindowSelect">
+          <option value="15">Últimos 15 minutos</option>
+          <option value="30" selected>Últimos 30 minutos</option>
+          <option value="60">Última 1 hora</option>
+          <option value="120">Últimas 2 horas</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label>Control de Registro</label>
+        <button id="startBtn" class="btn btn-success" disabled>Iniciar</button>
+        <button id="stopBtn" class="btn btn-danger" style="display:none;">Detener</button>
+      </div>
+
+      <hr style="border-color: #333; margin: 20px 0;">
+
+      <div class="form-group">
+        <label>Descargar Histórico (Local)</label>
+        <input type="datetime-local" id="startDate">
+        <input type="datetime-local" id="endDate" style="margin-top: 10px;">
+        <button id="downloadCsvBtn" class="btn btn-primary" style="margin-top: 10px;">Descargar CSV</button>
+        <button id="downloadGeoJsonBtn" class="btn btn-primary">Descargar GeoJSON</button>
+      </div>
+      
+      <hr style="border-color: #333; margin: 20px 0;">
+      <!-- Botón de borrar con PIN -->
+      <button id="clearLocalBtn" class="btn btn-danger" style="background: none; border: 1px solid var(--danger); color: var(--danger);">Borrar Datos Locales</button>
+      <div id="logBox" style="margin-top: 20px; font-size: 0.7rem; color: #888; height: 100px; overflow-y: auto; font-family: monospace;"></div>
+    </div>
+  </div>
 
   <script>
-    // ============ CONFIGURACIÓN ============
     const INFLUX_URL    = "https://us-east-1-1.aws.cloud2.influxdata.com";
-    const INFLUX_TOKEN  = "TxN7Zxn-5QsCm0oX-k_IfEcOjLNcaY_ACW9-tIdrC4eDwCe4_mhdgKyOEXNB3CVuyFM3lgJID4E3BBqoisJ8HA==";
+    const INFLUX_WRITE_TOKEN= "TxN7Zxn-5QsCm0oX-k_IfEcOjLNcaY_ACW9-tIdrC4eDwCe4_mhdgKyOEXNB3CVuyFM3lgJID4E3BBqoisJ8HA==";
     const INFLUX_ORG    = "5110418fbbbcb95f";
     const INFLUX_BUCKET = "Externo";
-    const MEASUREMENT   = "SensorMovil";
     const STATION       = "SensorMovil";
-
-    // UUIDs BLE (deben coincidir con el firmware)
     const SERVICE_UUID        = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
     const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
 
-    // ============ IndexedDB ============
-    const DB_NAME    = "SensorMovilDB";
-    const DB_VERSION = 1;
-    const STORE_NAME = "registros";
-    let db = null;
-
-    function abrirDB() {
-      return new Promise((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = (e) => {
-          const db = e.target.result;
-          if (!db.objectStoreNames.contains(STORE_NAME)) {
-            const store = db.createObjectStore(STORE_NAME, { keyPath: "id", autoIncrement: true });
-            store.createIndex("timestamp", "timestamp", { unique: false });
-          }
-        };
-        req.onsuccess = (e) => { db = e.target.result; resolve(db); };
-        req.onerror   = (e) => reject(e.target.error);
-      });
-    }
-
-    function guardarRegistro(registro) {
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.add(registro);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror   = () => reject(req.error);
-      });
-    }
-
-    function contarRegistros() {
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.count();
-        req.onsuccess = () => resolve(req.result);
-        req.onerror   = () => reject(req.error);
-      });
-    }
-
-    function obtenerTodos() {
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.getAll();
-        req.onsuccess = () => resolve(req.result);
-        req.onerror   = () => reject(req.error);
-      });
-    }
-
-    function borrarTodos() {
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.clear();
-        req.onsuccess = () => resolve();
-        req.onerror   = () => reject(req.error);
-      });
-    }
-
-    async function actualizarContadorCSV() {
-      try {
-        const n = await contarRegistros();
-        valCsvCount.textContent = n;
-        exportBtn.disabled = (n === 0);
-      } catch (e) {
-        log("Error IndexedDB: " + e.message, "err");
-      }
-    }
-
-    // ============ Estado ============
     let device, characteristic;
     let tempObj = null, tempAmb = null;
-    let gps = { lat: null, lon: null, acc: null };
-    let autoTimer = null;
-    let enviosOK = 0, enviosKO = 0;
-    let enviando = false;
+    let captureTimer = null;
+    let uploadTimer = null;
+    let reconnectInterval = null;
+    let wakeLock = null;
+    
+    // MAPA Y FILTROS
+    let map = null;
+    let mapLayersGroup = null; 
+    let mapHistory = [];       
+    let mapWindowMinutes = 30; 
 
-    // ============ Elementos ============
-    const connectBtn  = document.getElementById("connectBtn");
-    const startBtn    = document.getElementById("startBtn");
-    const stopBtn     = document.getElementById("stopBtn");
-    const readBtn     = document.getElementById("readBtn");
-    const exportBtn   = document.getElementById("exportBtn");
-    const clearCsvBtn = document.getElementById("clearCsvBtn");
-    const freqSelect  = document.getElementById("freqSelect");
-    const autoBadge   = document.getElementById("autoBadge");
-    const valTempObj  = document.getElementById("valTempObj");
-    const valTempAmb  = document.getElementById("valTempAmb");
-    const valLat      = document.getElementById("valLat");
-    const valLon      = document.getElementById("valLon");
-    const valAcc      = document.getElementById("valAcc");
-    const valStatus   = document.getElementById("valStatus");
-    const valLast     = document.getElementById("valLast");
-    const valCounters = document.getElementById("valCounters");
-    const valCsvCount = document.getElementById("valCsvCount");
-    const logEl       = document.getElementById("log");
+    let isMapView = false;
+    
+    const DB_NAME = "SensorMovilDB", STORE_NAME = "pendientes";
+    let db = null;
 
-    function log(msg, cls = "") {
-      const line = document.createElement("div");
-      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
-      if (cls) line.className = cls;
-      logEl.appendChild(line);
-      logEl.scrollTop = logEl.scrollHeight;
-    }
-
-    function actualizarContadores() {
-      valCounters.textContent = `${enviosOK} / ${enviosKO}`;
-    }
-
-    // ============ GPS ============
-    function obtenerGPS() {
+    function initDB() {
       return new Promise((resolve, reject) => {
-        if (!navigator.geolocation) {
-          reject(new Error("Geolocation no soportada"));
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            gps.lat = pos.coords.latitude;
-            gps.lon = pos.coords.longitude;
-            gps.acc = pos.coords.accuracy;
-            valLat.textContent = gps.lat.toFixed(6);
-            valLon.textContent = gps.lon.toFixed(6);
-            valAcc.textContent = gps.acc.toFixed(1) + " m";
-            resolve(gps);
-          },
-          (err) => reject(new Error("GPS: " + err.message)),
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-        );
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "id", autoIncrement: true });
+        };
+        req.onsuccess = (e) => { db = e.target.result; resolve(); };
+        req.onerror = (e) => reject(e.target.error);
       });
     }
-
-    // ============ Envío a InfluxDB + guardado local ============
-    async function enviarAInflux() {
-      if (enviando) {
-        log("Envío anterior aún en curso, se omite este ciclo", "info");
-        return;
-      }
-      enviando = true;
-      try {
-        try { await obtenerGPS(); } catch (err) { log(err.message, "err"); }
-
-        if (tempObj === null && tempAmb === null) {
-          log("Sin lecturas del sensor todavía, se omite", "err");
-          return;
-        }
-
-        const ahora = new Date();
-        const registro = {
-          timestamp: ahora.toISOString(),
-          fecha: ahora.toLocaleDateString("es-ES"),
-          hora: ahora.toLocaleTimeString("es-ES"),
-          tempObj: tempObj,
-          tempAmb: tempAmb,
-          lat: gps.lat,
-          lon: gps.lon,
-          acc: gps.acc,
-          station: STATION
-        };
-
-        try {
-          await guardarRegistro(registro);
-          await actualizarContadorCSV();
-          log("Registro guardado en CSV local", "ok");
-        } catch (e) {
-          log("Error guardando local: " + e.message, "err");
-        }
-
-        const fields = [];
-        if (tempObj !== null) fields.push(`tempSuperficieIR=${tempObj}`);
-        if (tempAmb !== null) fields.push(`tempAmbienteIR=${tempAmb}`);
-        if (gps.lat !== null) fields.push(`lat=${gps.lat}`);
-        if (gps.lon !== null) fields.push(`lon=${gps.lon}`);
-        if (gps.acc !== null) fields.push(`gpsAccuracy=${gps.acc}`);
-
-        const timestampNs = ahora.getTime() * 1e6;
-        const line = `${MEASUREMENT},station=${STATION} ${fields.join(",")} ${timestampNs}`;
-
-        const url = `${INFLUX_URL}/api/v2/write?org=${INFLUX_ORG}&bucket=${INFLUX_BUCKET}&precision=ns`;
-        const res = await fetch(url, {
-          method: "POST",
-          headers: {
-            "Authorization": `Token ${INFLUX_TOKEN}`,
-            "Content-Type": "text/plain; charset=utf-8"
-          },
-          body: line
-        });
-
-        if (res.ok) {
-          enviosOK++;
-          valLast.textContent = ahora.toLocaleTimeString();
-          log("Enviado a InfluxDB correctamente", "ok");
-        } else {
-          enviosKO++;
-          const txt = await res.text();
-          log(`Error InfluxDB ${res.status}: ${txt}`, "err");
-        }
-        actualizarContadores();
-      } catch (err) {
-        enviosKO++;
-        actualizarContadores();
-        log("Error: " + err.message, "err");
-      } finally {
-        enviando = false;
-      }
+    function guardarPendiente(reg) {
+      return new Promise((res, rej) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const req = tx.objectStore(STORE_NAME).add(reg);
+        req.onsuccess = () => res(); req.onerror = () => rej(req.error);
+      });
+    }
+    function obtenerPendientes() {
+      return new Promise((res, rej) => {
+        const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error);
+      });
+    }
+    function borrarPendientesLote(ids) {
+      return new Promise((res, rej) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        ids.forEach(id => store.delete(id));
+        tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+      });
+    }
+    function borrarTodosPendientes() {
+      return new Promise((res, rej) => {
+        const req = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME).clear();
+        req.onsuccess = () => res(); req.onerror = () => rej(req.error);
+      });
+    }
+    async function actualizarUIPendientes() {
+      const pendientes = await obtenerPendientes();
+      document.getElementById("pendingCount").textContent = pendientes.length;
+      document.getElementById("pendingAlert").classList.toggle("show", pendientes.length > 0);
     }
 
-    // ============ Conexión BLE ============
-    connectBtn.addEventListener("click", async () => {
-      try {
-        log("Solicitando dispositivo BLE...");
-        device = await navigator.bluetooth.requestDevice({
-          filters: [{ name: STATION }],
-          optionalServices: [SERVICE_UUID]
-        });
-        log("Dispositivo: " + device.name);
+    function actualizarEstadoRed() {
+      const isOnline = navigator.onLine;
+      document.getElementById("netDot").className = "status-dot " + (isOnline ? "online" : "offline");
+      document.getElementById("netText").textContent = isOnline ? "Online" : "Sin Red";
+      if (isOnline) intentarSincronizar();
+    }
+    window.addEventListener("online", actualizarEstadoRed);
+    window.addEventListener("offline", actualizarEstadoRed);
 
-        device.addEventListener("gattserverdisconnected", () => {
-          log("Desconectado", "err");
-          valStatus.textContent = "desconectado";
-          detenerAuto();
-          startBtn.disabled = true;
-          readBtn.disabled = true;
-          connectBtn.textContent = "Conectar al ESP32-C3 (SensorMovil)";
-        });
+    // ============ LÓGICA BLUETOOTH Y RECONEXIÓN ============
+    async function conectarDispositivo(esReconexion = false) {
+      if (!device) return;
+
+      try {
+        if (!esReconexion) log("Buscando y conectando sensor...");
+        else log("Intentando reconectar al sensor...");
+
+        if (device.gatt.connected) return;
 
         const server  = await device.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
         characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
         await characteristic.startNotifications();
-
+        
         characteristic.addEventListener("characteristicvaluechanged", (e) => {
-          const raw = new TextDecoder().decode(e.target.value);
           try {
-            const data = JSON.parse(raw);
-            if (typeof data.tObj === "number") {
-              tempObj = data.tObj;
-              valTempObj.textContent = tempObj.toFixed(2) + " °C";
-            }
-            if (typeof data.tAmb === "number") {
-              tempAmb = data.tAmb;
-              valTempAmb.textContent = tempAmb.toFixed(2) + " °C";
-            }
-          } catch {
-            const t = parseFloat(raw);
-            if (!isNaN(t)) {
-              tempObj = t;
-              valTempObj.textContent = t.toFixed(2) + " °C";
-            }
+            const data = JSON.parse(new TextDecoder().decode(e.target.value));
+            actualizarPantalla(data.tObj, data.tAmb);
+          } catch {}
+        });
+
+        document.getElementById("statusDot").classList.add('connected');
+        document.getElementById("connectBtn").textContent = "Conectado";
+        document.getElementById("connectBtn").disabled = true;
+        document.getElementById("startBtn").disabled = false;
+        
+        if (reconnectInterval) {
+          clearInterval(reconnectInterval);
+          reconnectInterval = null;
+        }
+        log("Conectado correctamente");
+        iniciarTodo();
+
+      } catch (err) {
+        log("Error conexión: " + err.message);
+        if (!esReconexion) {
+          document.getElementById("connectBtn").textContent = "Conectar Bluetooth";
+          document.getElementById("connectBtn").disabled = false;
+        }
+      }
+    }
+
+    document.getElementById("connectBtn").addEventListener("click", async () => {
+      try {
+        device = await navigator.bluetooth.requestDevice({ filters: [{ name: STATION }], optionalServices: [SERVICE_UUID] });
+        
+        device.addEventListener("gattserverdisconnected", () => {
+          log("Sensor desconectado. Iniciando reconexión...");
+          document.getElementById("statusDot").classList.remove('connected');
+          document.getElementById("connectBtn").textContent = "Reconectando...";
+          document.getElementById("connectBtn").disabled = true;
+          detenerTodo();
+          
+          if (!reconnectInterval) {
+            reconnectInterval = setInterval(() => conectarDispositivo(true), 5000);
           }
         });
 
-        log("Conectado y suscrito a notificaciones", "ok");
-        valStatus.textContent = "conectado";
-        connectBtn.textContent = "Conectado";
-        startBtn.disabled = false;
-        readBtn.disabled = false;
-      } catch (err) {
-        log("Error conexión: " + err.message, "err");
-      }
+        await conectarDispositivo(false);
+
+      } catch (err) { log("Error al seleccionar dispositivo: " + err.message); }
     });
 
-    // ============ Envío automático ============
-    function iniciarAuto() {
-      if (autoTimer) return;
-      const freq = parseInt(freqSelect.value, 10);
-      autoBadge.textContent = `activo cada ${freq / 1000}s`;
-      autoBadge.classList.add("on");
-      startBtn.disabled = true;
-      stopBtn.disabled = false;
-      freqSelect.disabled = true;
-      log(`Envío automático iniciado (cada ${freq / 1000}s)`, "info");
-      enviarAInflux();
-      autoTimer = setInterval(() => { enviarAInflux(); }, freq);
+    function actualizarPantalla(tObj, tAmb) {
+      tempObj = tObj; tempAmb = tAmb;
+      const elObj = document.getElementById("valTempObj");
+      elObj.textContent = tObj.toFixed(1);
+      elObj.className = "temp-number " + (tObj <= 3 ? "cold" : (tObj >= 30 ? "hot" : "ok"));
+      document.getElementById("valTempAmb").textContent = tAmb.toFixed(1);
     }
 
-    function detenerAuto() {
-      if (autoTimer) {
-        clearInterval(autoTimer);
-        autoTimer = null;
-        log("Envío automático detenido", "info");
+    // ============ CAPTURA RÁPIDA ============
+    async function capturarYGuardar() {
+      if (tempObj === null) return;
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        const gps = pos.coords, now = new Date();
+        const registro = { time: now.toISOString(), tObj: tempObj, tAmb: tempAmb, lat: gps.latitude, lon: gps.longitude, acc: gps.accuracy };
+        
+        await guardarPendiente(registro);
+        await actualizarUIPendientes();
+        
+        mapHistory.push(registro);
+        actualizarMapaVisual();
+        
+        log(`Captura guardada (${tempObj}°C)`);
+      }, (err) => log("Error GPS: " + err.message), { enableHighAccuracy: true, timeout: 4000 });
+    }
+
+    // ============ LÓGICA DEL MAPA ============
+    function initMapa() {
+      map = L.map('map').setView([40.4167, -3.7037], 6);
+      
+      L.tileLayer('https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg', {
+        maxZoom: 19, attribution: '&copy; <a href="https://www.ign.es/">IGN España</a>'
+      }).addTo(map);
+
+      mapLayersGroup = L.layerGroup().addTo(map);
+    }
+
+    function actualizarMapaVisual() {
+      if (!map || !mapLayersGroup) return;
+
+      const limiteMs = Date.now() - (mapWindowMinutes * 60 * 1000);
+      mapHistory = mapHistory.filter(p => new Date(p.time).getTime() >= limiteMs);
+
+      mapLayersGroup.clearLayers();
+
+      const latlngs = [];
+
+      mapHistory.forEach(p => {
+        const latlng = [p.lat, p.lon];
+        latlngs.push(latlng);
+
+        const color = p.tObj <= 3 ? '#00e5ff' : (p.tObj >= 30 ? '#ff3b30' : '#4caf50');
+        L.circleMarker(latlng, {
+          radius: 6,
+          fillColor: color,
+          color: "#fff",
+          weight: 1,
+          opacity: 1,
+          fillOpacity: 0.8
+        }).bindPopup(`<b>${p.tObj.toFixed(1)}°C</b><br>${new Date(p.time).toLocaleTimeString()}`)
+          .addTo(mapLayersGroup);
+      });
+
+      if (latlngs.length > 1) {
+        L.polyline(latlngs, { color: '#007aff', weight: 4, opacity: 0.6 }).addTo(mapLayersGroup);
       }
-      autoBadge.textContent = "parado";
-      autoBadge.classList.remove("on");
-      startBtn.disabled = !characteristic;
-      stopBtn.disabled = true;
-      freqSelect.disabled = false;
-    }
 
-    startBtn.addEventListener("click", iniciarAuto);
-    stopBtn.addEventListener("click", detenerAuto);
-
-    readBtn.addEventListener("click", async () => {
-      readBtn.disabled = true;
-      try { await enviarAInflux(); } finally { readBtn.disabled = false; }
-    });
-
-    // ============ Exportar CSV ============
-    exportBtn.addEventListener("click", async () => {
-      try {
-        const registros = await obtenerTodos();
-        if (registros.length === 0) {
-          log("No hay registros para exportar", "info");
-          return;
+      if (latlngs.length > 0) {
+        const lastLatLng = latlngs[latlngs.length - 1];
+        if (isMapView || mapHistory.length === 1) {
+          const currentZoom = map.getZoom();
+          const targetZoom = Math.max(16, currentZoom);
+          
+          map.flyTo(lastLatLng, targetZoom, {
+            animate: true,
+            duration: 1.5
+          });
         }
+      }
+    }
 
-        const cabecera = "timestamp,fecha,hora,tempSuperficieIR,tempAmbienteIR,lat,lon,gpsAccuracy,station\n";
+    // ============ ENVÍO EN LOTE ============
+    let sincronizando = false;
+    async function intentarSincronizar() {
+      if (!navigator.onLine || sincronizando) return;
+      sincronizando = true;
+      
+      try {
+        const pendientes = await obtenerPendientes();
+        if (pendientes.length === 0) return;
+        
+        log(`Enviando lote de ${pendientes.length} datos a Influx...`);
+        
+        let bodyLines = [];
+        let idsParaBorrar = [];
 
-        const filas = registros.map(r => {
-          const campos = [
-            r.timestamp,
-            r.fecha,
-            r.hora,
-            r.tempObj ?? "",
-            r.tempAmb ?? "",
-            r.lat ?? "",
-            r.lon ?? "",
-            r.acc ?? "",
-            r.station
-          ];
-          return campos.map(c => {
-            const s = String(c);
-            return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
-          }).join(",");
+        pendientes.forEach(reg => {
+          const fields = [`tempSuperficieIR=${reg.tObj}`, `tempAmbienteIR=${reg.tAmb}`, `lat=${reg.lat}`, `lon=${reg.lon}`, `gpsAccuracy=${reg.acc}`];
+          const line = `${STATION},station=${STATION} ${fields.join(",")} ${new Date(reg.time).getTime() * 1e6}`;
+          bodyLines.push(line);
+          idsParaBorrar.push(reg.id);
         });
 
-        const csv = cabecera + filas.join("\n");
-        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        const nombre = `SensorMovil_${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
-        a.download = nombre;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        log(`CSV exportado: ${nombre} (${registros.length} registros)`, "ok");
-      } catch (e) {
-        log("Error exportando CSV: " + e.message, "err");
+        const body = bodyLines.join('\n');
+
+        const res = await fetch(`${INFLUX_URL}/api/v2/write?org=${INFLUX_ORG}&bucket=${INFLUX_BUCKET}&precision=ns`, {
+          method: "POST", 
+          headers: { "Authorization": `Token ${INFLUX_WRITE_TOKEN}`, "Content-Type": "text/plain" }, 
+          body: body
+        });
+
+        if (res.ok) {
+          await borrarPendientesLote(idsParaBorrar);
+          log(`Lote enviado correctamente (${pendientes.length} registros)`);
+        } else {
+          throw new Error("HTTP " + res.status);
+        }
+        
+        await actualizarUIPendientes();
+      } catch (err) {
+        log("Error sync lote: " + err.message);
+      } finally { 
+        sincronizando = false; 
       }
+    }
+
+    document.getElementById("syncNowBtn").onclick = () => navigator.onLine ? intentarSincronizar() : alert("No hay conexión");
+
+    // ============ CONTROL DE REGISTRO ============
+    function iniciarTodo() {
+      if (captureTimer || uploadTimer) return;
+      
+      const captureFreq = parseInt(document.getElementById("captureFreqSelect").value);
+      const uploadFreq = parseInt(document.getElementById("uploadFreqSelect").value);
+      
+      capturarYGuardar();
+      captureTimer = setInterval(capturarYGuardar, captureFreq);
+      
+      intentarSincronizar();
+      uploadTimer = setInterval(intentarSincronizar, uploadFreq);
+      
+      document.getElementById("startBtn").style.display = "none";
+      document.getElementById("stopBtn").style.display = "block";
+      
+      if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(wl => wakeLock = wl).catch(()=>{});
+      log(`Registro iniciado. Captura: ${captureFreq/1000}s, Envío: ${uploadFreq/1000}s`);
+    }
+
+    function detenerTodo() {
+      if (captureTimer) clearInterval(captureTimer);
+      if (uploadTimer) clearInterval(uploadTimer);
+      captureTimer = null;
+      uploadTimer = null;
+      if (wakeLock) { wakeLock.release(); wakeLock = null; }
+      
+      document.getElementById("stopBtn").style.display = "none";
+      if (characteristic && characteristic.value) document.getElementById("startBtn").style.display = "block";
+      log("Registro detenido");
+    }
+
+    document.getElementById("startBtn").onclick = iniciarTodo;
+    document.getElementById("stopBtn").onclick = detenerTodo;
+
+    // ============ UI: CAMBIO DE VISTA (M / T) ============
+    document.getElementById('toggleViewBtn').onclick = () => {
+      isMapView = !isMapView;
+      const btn = document.getElementById('toggleViewBtn');
+      if (isMapView) {
+        document.getElementById('viewMapa').classList.add('active');
+        btn.textContent = 'T';
+        setTimeout(() => { 
+          map.invalidateSize(); 
+          actualizarMapaVisual(); 
+        }, 300);
+      } else {
+        document.getElementById('viewMapa').classList.remove('active');
+        btn.textContent = 'M';
+      }
+    };
+
+    document.getElementById('mapWindowSelect').addEventListener('change', (e) => {
+      mapWindowMinutes = parseInt(e.target.value);
+      log(`Filtro de mapa: ${mapWindowMinutes} minutos`);
+      actualizarMapaVisual();
     });
 
-    clearCsvBtn.addEventListener("click", async () => {
-      if (!confirm("¿Borrar todos los registros locales? Esta acción no se puede deshacer.")) return;
-      try {
-        await borrarTodos();
-        await actualizarContadorCSV();
-        log("Registros locales borrados", "ok");
-      } catch (e) {
-        log("Error borrando: " + e.message, "err");
-      }
-    });
+    document.getElementById('openMenuBtn').onclick = () => {
+      document.getElementById('sidebar').classList.add('open');
+      document.getElementById('overlay').classList.add('active');
+      actualizarUIPendientes();
+    };
+    document.getElementById('closeMenuBtn').onclick = document.getElementById('overlay').onclick = () => {
+      document.getElementById('sidebar').classList.remove('open');
+      document.getElementById('overlay').classList.remove('active');
+    };
 
-    // ============ Inicialización ============
-    window.addEventListener("DOMContentLoaded", async () => {
-      try {
-        await abrirDB();
-        await actualizarContadorCSV();
-        log("IndexedDB lista", "ok");
-      } catch (e) {
-        log("Error abriendo IndexedDB: " + e.message, "err");
+    // ============ BORRAR DATOS LOCALES CON PIN ============
+    document.getElementById('clearLocalBtn').onclick = async () => {
+      const pin = prompt("Introduce el PIN para borrar los datos locales:");
+      
+      if (pin === "3311") {
+        if (confirm("¿Seguro que quieres borrar TODOS los datos locales? Esta acción no se puede deshacer.")) {
+          await borrarTodosPendientes();
+          await actualizarUIPendientes();
+          mapHistory = []; // Limpiar el historial del mapa
+          actualizarMapaVisual();
+          log("Base de datos local borrada");
+        }
+      } else if (pin !== null) {
+        alert("PIN incorrecto. No se han borrado los datos.");
       }
-    });
+    };
 
-    window.addEventListener("beforeunload", (e) => {
-      if (autoTimer) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    });
+    function log(msg) {
+      const box = document.getElementById("logBox");
+      box.innerHTML += `<div>[${new Date().toLocaleTimeString()}] ${msg}</div>`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    // Arranque inicial
+    window.onload = async () => {
+      await initDB();
+      initMapa();
+      actualizarEstadoRed();
+      actualizarUIPendientes();
+      
+      const pendientes = await obtenerPendientes();
+      mapHistory = pendientes;
+      actualizarMapaVisual();
+
+      if (navigator.onLine) intentarSincronizar();
+    };
   </script>
 </body>
 </html>
