@@ -44,9 +44,21 @@
     #viewMapa.active { transform: translateY(0); }
     #map { width: 100%; height: 100%; }
 
-    /* BOTÓN FLOTANTE (M / T) */
-    .fab { position: absolute; bottom: 30px; right: 30px; width: 60px; height: 60px; border-radius: 50%; background: var(--primary); color: white; border: 2px solid white; font-size: 1.5rem; font-weight: bold; box-shadow: 0 4px 15px rgba(0, 122, 255, 0.4); z-index: 2000; display: flex; justify-content: center; align-items: center; cursor: pointer; transition: transform 0.2s; font-family: monospace; }
-    .fab:active { transform: scale(0.9); }
+    /* BOTÓN FLOTANTE (M / T) - Discreto */
+    .fab {
+      position: absolute; bottom: 30px; right: 30px;
+      width: 56px; height: 56px; border-radius: 50%;
+      background: rgba(40, 40, 40, 0.75);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      color: #ddd; border: 1px solid rgba(255, 255, 255, 0.2);
+      font-size: 1.3rem; font-weight: 600;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+      z-index: 2000;
+      display: flex; justify-content: center; align-items: center;
+      cursor: pointer; transition: transform 0.15s, background 0.2s;
+      font-family: monospace;
+    }
+    .fab:active { transform: scale(0.92); background: rgba(60, 60, 60, 0.9); }
 
     /* MENÚ LATERAL */
     .sidebar { position: absolute; top: 0; right: -100%; width: 350px; max-width: 85vw; height: 100%; background: var(--panel-bg); z-index: 3000; transition: right 0.3s ease-in-out; box-shadow: -5px 0 15px rgba(0,0,0,0.5); display: flex; flex-direction: column; }
@@ -209,7 +221,7 @@
     // ============ INDEXEDDB ============
     function initDB() {
       return new Promise((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, 2); // Incrementamos versión a 2
+        const req = indexedDB.open(DB_NAME, 2);
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
           if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -278,14 +290,9 @@
           const raw = new TextDecoder().decode(e.target.value);
           try {
             const data = JSON.parse(raw);
-            if (typeof data.tObj === "number") {
-              tempObj = data.tObj;
-              actualizarPantalla(tempObj, tempAmb);
-            }
-            if (typeof data.tAmb === "number") {
-              tempAmb = data.tAmb;
-              actualizarPantalla(tempObj, tempAmb);
-            }
+            if (typeof data.tObj === "number") tempObj = data.tObj;
+            if (typeof data.tAmb === "number") tempAmb = data.tAmb;
+            actualizarPantalla(tempObj, tempAmb);
           } catch {
             const t = parseFloat(raw);
             if (!isNaN(t)) {
@@ -337,14 +344,13 @@
     });
 
     function actualizarPantalla(tObj, tAmb) {
-      tempObj = tObj; tempAmb = tAmb;
       const elObj = document.getElementById("valTempObj");
-      if (tObj !== null) {
+      if (tObj !== null && tObj !== undefined) {
         elObj.textContent = tObj.toFixed(1);
         elObj.className = "temp-number " + (tObj <= 3 ? "cold" : (tObj >= 30 ? "hot" : "ok"));
       }
       const elAmb = document.getElementById("valTempAmb");
-      if (tAmb !== null) elAmb.textContent = tAmb.toFixed(1);
+      if (tAmb !== null && tAmb !== undefined) elAmb.textContent = tAmb.toFixed(1);
     }
 
     // ============ CAPTURA ============
@@ -406,49 +412,81 @@
       }
     }
 
-    // ============ SINCRONIZACIÓN (UNA A UNA, COMO TU CÓDIGO ORIGINAL) ============
+    // ============ SINCRONIZACIÓN (UNA A UNA, FORMATO ORIGINAL) ============
     let sincronizando = false;
     async function intentarSincronizar() {
-      if (!navigator.onLine || sincronizando) return;
+      if (!navigator.onLine) {
+        log("Sin conexión a internet, no se puede sincronizar", "err");
+        return;
+      }
+      if (sincronizando) {
+        log("Sincronización ya en curso, espera...", "info");
+        return;
+      }
       sincronizando = true;
       
       try {
         const registros = await obtenerTodos();
-        if (registros.length === 0) { sincronizando = false; return; }
+        if (registros.length === 0) {
+          log("No hay registros pendientes", "info");
+          sincronizando = false;
+          return;
+        }
         
-        log(`Sincronizando ${registros.length} registros...`);
+        log(`Sincronizando ${registros.length} registros...`, "info");
+        
+        let exitos = 0;
+        let fallos = 0;
         
         for (const reg of registros) {
-          // Construimos la línea igual que en tu código original
-          const fields = [
-            `tempSuperficieIR=${reg.tObj.toFixed(2)}`,
-            `tempAmbienteIR=${(reg.tAmb ?? reg.tObj).toFixed(2)}`,
-            `lat=${reg.lat}`,
-            `lon=${reg.lon}`,
-            `gpsAccuracy=${reg.acc}`
-          ];
+          const fields = [];
+          if (reg.tObj !== null && reg.tObj !== undefined) fields.push(`tempSuperficieIR=${reg.tObj}`);
+          if (reg.tAmb !== null && reg.tAmb !== undefined) fields.push(`tempAmbienteIR=${reg.tAmb}`);
+          if (reg.lat !== null && reg.lat !== undefined) fields.push(`lat=${reg.lat}`);
+          if (reg.lon !== null && reg.lon !== undefined) fields.push(`lon=${reg.lon}`);
+          if (reg.acc !== null && reg.acc !== undefined) fields.push(`gpsAccuracy=${reg.acc}`);
+          
+          if (fields.length === 0) {
+            log("Registro sin datos válidos, se omite", "err");
+            await borrarRegistro(reg.id);
+            continue;
+          }
+          
           const timestampNs = new Date(reg.time).getTime() * 1e6;
           const line = `${MEASUREMENT},station=${STATION} ${fields.join(",")} ${timestampNs}`;
-
-          const res = await fetch(`${INFLUX_URL}/api/v2/write?org=${INFLUX_ORG}&bucket=${INFLUX_BUCKET}&precision=ns`, {
-            method: "POST",
-            headers: {
-              "Authorization": `Token ${INFLUX_TOKEN}`,
-              "Content-Type": "text/plain; charset=utf-8"
-            },
-            body: line
-          });
-
-          if (res.ok) {
-            await borrarRegistro(reg.id);
-          } else {
-            const errTxt = await res.text();
-            log(`Error InfluxDB ${res.status}: ${errTxt}`, "err");
-            break; // Si falla un registro, paramos para reintentar más tarde
+          
+          try {
+            const res = await fetch(`${INFLUX_URL}/api/v2/write?org=${INFLUX_ORG}&bucket=${INFLUX_BUCKET}&precision=ns`, {
+              method: "POST",
+              headers: {
+                "Authorization": `Token ${INFLUX_TOKEN}`,
+                "Content-Type": "text/plain; charset=utf-8"
+              },
+              body: line
+            });
+            
+            if (res.ok) {
+              await borrarRegistro(reg.id);
+              exitos++;
+            } else {
+              const errTxt = await res.text();
+              log(`Error InfluxDB ${res.status}: ${errTxt}`, "err");
+              fallos++;
+              if (res.status === 401 || res.status === 403) {
+                log("Token inválido. Revisa la configuración de InfluxDB.", "err");
+                break;
+              }
+            }
+          } catch (err) {
+            log("Error de red: " + err.message, "err");
+            fallos++;
+            break;
           }
         }
         
         await actualizarUIPendientes();
+        log(`Sincronización: ${exitos} OK, ${fallos} fallos`, exitos > 0 ? "ok" : "err");
+        
       } catch (err) {
         log("Error sync: " + err.message, "err");
       } finally { 
@@ -456,7 +494,14 @@
       }
     }
 
-    document.getElementById("syncNowBtn").onclick = () => navigator.onLine ? intentarSincronizar() : alert("No hay conexión");
+    // Listener del botón "Subir ahora"
+    document.getElementById("syncNowBtn").addEventListener("click", () => {
+      if (!navigator.onLine) {
+        alert("No hay conexión a internet");
+        return;
+      }
+      intentarSincronizar();
+    });
 
     // ============ CONTROL ============
     function iniciarTodo() {
@@ -490,8 +535,8 @@
       log("Registro detenido");
     }
 
-    document.getElementById("startBtn").onclick = iniciarTodo;
-    document.getElementById("stopBtn").onclick = detenerTodo;
+    document.getElementById("startBtn").addEventListener("click", iniciarTodo);
+    document.getElementById("stopBtn").addEventListener("click", detenerTodo);
 
     // ============ VISTAS ============
     document.getElementById('toggleViewBtn').onclick = () => {
@@ -554,7 +599,7 @@
       }).sort((a, b) => new Date(a.time) - new Date(b.time));
     }
 
-    document.getElementById('downloadCsvBtn').onclick = async () => {
+    document.getElementById('downloadCsvBtn').addEventListener('click', async () => {
       const datos = await obtenerDatosParaExportar();
       if (datos.length === 0) return alert("No hay datos locales en ese rango de fechas.");
       
@@ -571,9 +616,9 @@
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       URL.revokeObjectURL(url);
       log(`CSV exportado: ${datos.length} registros`);
-    };
+    });
 
-    document.getElementById('downloadGeoJsonBtn').onclick = async () => {
+    document.getElementById('downloadGeoJsonBtn').addEventListener('click', async () => {
       const datos = await obtenerDatosParaExportar();
       if (datos.length === 0) return alert("No hay datos locales en ese rango de fechas.");
 
@@ -598,11 +643,14 @@
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       URL.revokeObjectURL(url);
       log(`GeoJSON exportado: ${datos.length} registros`);
-    };
+    });
 
-    function log(msg) {
+    function log(msg, cls = "") {
       const box = document.getElementById("logBox");
-      box.innerHTML += `<div>[${new Date().toLocaleTimeString()}] ${msg}</div>`;
+      const div = document.createElement("div");
+      div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      if (cls) div.className = cls;
+      box.appendChild(div);
       box.scrollTop = box.scrollHeight;
     }
 
