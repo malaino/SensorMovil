@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Auscult Pro Viewer</title>
+  <title>Auscult Pro Viewer v1.1</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -25,7 +25,8 @@
 
     .topbar{position:absolute;top:0;left:0;right:0;height:60px;background:rgba(30,30,30,.95);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:1000;border-bottom:1px solid #333}
     .topbar h1{font-size:1.1rem;font-weight:600;margin:0}
-    .topbar .ver{font-size:.7rem;color:var(--text-muted);margin-left:6px}
+    /* ===== NUEVO: versión en el viewer ===== */
+    .topbar .version{font-size:.7rem;font-weight:400;color:var(--text-muted);margin-left:6px;vertical-align:middle;letter-spacing:.5px}
     .topbar .right{display:flex;gap:10px;align-items:center}
     .topbar button{background:none;border:1px solid #444;color:#ddd;border-radius:8px;padding:8px 10px;font-size:.85rem;cursor:pointer}
 
@@ -35,7 +36,13 @@
     .panel button.primary{background:var(--primary);border:none;color:#fff;font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
     .panel button.ghost{background:none;border:1px solid var(--success);color:var(--success);font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
     .panel button.ghost2{background:none;border:1px solid var(--primary);color:var(--primary);font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
+    .panel button.ghost3{background:none;border:1px solid var(--danger);color:var(--danger);font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
     .panel .row{display:flex;gap:6px;flex:1}
+
+    /* ===== NUEVO: checkboxes de capas ===== */
+    .layer-checks{display:flex;gap:12px;align-items:center;flex-wrap:wrap;width:100%}
+    .layer-checks label{display:flex;align-items:center;gap:6px;font-size:.8rem;color:#ccc;cursor:pointer}
+    .layer-checks input[type="checkbox"]{width:16px;height:16px;accent-color:var(--primary)}
 
     #map{position:absolute;top:0;left:0;right:0;bottom:0;z-index:100}
     .content{position:absolute;top:60px;left:0;right:0;bottom:0;z-index:100;overflow:auto;padding:140px 16px 40px;display:none}
@@ -79,7 +86,9 @@
   </div>
 
   <div class="topbar">
-    <div style="display:flex;align-items:center"><h1>Auscult Pro <span class="ver">Viewer</span></h1></div>
+    <div style="display:flex;align-items:center">
+      <h1>Auscult Pro <span class="version" id="versionLabel">v1.1</span></h1>
+    </div>
     <div class="right">
       <button id="modeToggleBtn">Último dato</button>
       <button id="logoutBtn">Salir</button>
@@ -117,6 +126,13 @@
     <button class="primary" id="loadBtn">Cargar</button>
     <button class="ghost" id="downloadCsvBtn">Descargar CSV</button>
     <button class="ghost2" id="downloadGeoJsonBtn">Descargar GeoJSON</button>
+    <button class="ghost3" id="clearMapBtn">Limpiar mapa</button>
+
+    <!-- ===== NUEVO: capas adicionales ===== -->
+    <div class="layer-checks">
+      <label><input type="checkbox" id="roadsLayerCheck"> Red de carreteras (IGN)</label>
+      <label id="radarCheckLabel"><input type="checkbox" id="radarLayerCheck"> Radar meteorológico (tiempo real)</label>
+    </div>
   </div>
 
   <div id="map"></div>
@@ -131,6 +147,11 @@
   <div class="status" id="statusBox"></div>
 
   <script>
+    // ============ VERSIÓN ============
+    const VIEWER_VERSION = "v1.1";
+    document.getElementById("versionLabel").textContent = VIEWER_VERSION;
+    document.title = "Auscult Pro Viewer " + VIEWER_VERSION;
+
     // ============ CONFIG ============
     const INFLUX_URL    = "https://us-east-1-1.aws.cloud2.influxdata.com";
     const INFLUX_TOKEN  = "TxN7Zxn-5QsCm0oX-k_IfEcOjLNcaY_ACW9-tIdrC4eDwCe4_mhdgKyOEXNB3CVuyFM3lgJID4E3BBqoisJ8HA==";
@@ -142,12 +163,12 @@
 
     // ============ ESTADO ============
     let map = null, layerGroup = null;
+    let roadsLayer = null, radarLayer = null;
     let viewMode = "mapa";
     let viewerStarted = false;
     let rtTimer = null;
     let rtActive = false;
 
-    // Últimos datos pintados (para exportar)
     let ultimosRows = [];
     let ultimoTipo = "temperatura";
 
@@ -295,7 +316,67 @@ from(bucket: "${INFLUX_BUCKET}")
         maxZoom:19, attribution:'&copy; <a href="https://www.ign.es/">IGN España</a>'
       }).addTo(map);
       layerGroup = L.layerGroup().addTo(map);
+
+      // ===== Capa de red de carreteras (IGN WMS) =====
+      roadsLayer = L.tileLayer.wms('https://www.ign.es/wms-inspire/redes-transporte', {
+        layers: 'TN_RoadTransportNetwork_RoadLink',
+        format: 'image/png',
+        transparent: true,
+        version: '1.3.0',
+        attribution: '&copy; IGN España'
+      });
+
+      // ===== Capa de radar meteorológico (RainViewer) =====
+      // Los tiles de radar de RainViewer se actualizan cada ~10 min.
+      // Usamos el timestamp más reciente disponible vía su API pública.
+      initRadarLayer();
     }
+
+    async function initRadarLayer(){
+      try{
+        const res = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+        const data = await res.json();
+        const radarFrames = data.radar && data.radar.past ? data.radar.past : [];
+        if(radarFrames.length === 0){ console.warn("Radar: sin frames"); return; }
+        const lastFrame = radarFrames[radarFrames.length - 1];
+        const tileUrl = `https://tilecache.rainviewer.com${lastFrame.path}/256/{z}/{x}/{y}/2/1_1.png`;
+        radarLayer = L.tileLayer(tileUrl, {
+          opacity: 0.65,
+          attribution: '&copy; RainViewer'
+        });
+      }catch(err){
+        console.warn("Radar init error:", err);
+      }
+    }
+
+    // Activar/desactivar capas
+    document.getElementById('roadsLayerCheck').addEventListener('change', (e)=>{
+      if(!map) return;
+      if(e.target.checked){
+        if(roadsLayer) roadsLayer.addTo(map);
+      }else{
+        if(roadsLayer) map.removeLayer(roadsLayer);
+      }
+    });
+    document.getElementById('radarLayerCheck').addEventListener('change', (e)=>{
+      if(!map) return;
+      if(e.target.checked){
+        if(radarLayer) radarLayer.addTo(map);
+        else { initRadarLayer().then(()=>{ if(radarLayer) radarLayer.addTo(map); }); }
+      }else{
+        if(radarLayer) map.removeLayer(radarLayer);
+      }
+    });
+
+    // El radar solo tiene sentido en modo Temperatura
+    document.getElementById('typeSelect').addEventListener('change', (e)=>{
+      const isTemp = e.target.value === "temperatura";
+      document.getElementById('radarCheckLabel').style.display = isTemp ? "flex" : "none";
+      if(!isTemp){
+        document.getElementById('radarLayerCheck').checked = false;
+        if(radarLayer && map && map.hasLayer(radarLayer)) map.removeLayer(radarLayer);
+      }
+    });
 
     function mostrarEstado(msg, err=false){
       const box = document.getElementById("statusBox");
@@ -399,9 +480,7 @@ from(bucket: "${INFLUX_BUCKET}")
 
       if(latlngs.length > 1) L.polyline(latlngs,{color:'#007aff',weight:3,opacity:.5}).addTo(layerGroup);
 
-      // ===== Auto-zoom a los datos =====
-      const nPuntos = bounds.isValid() ? 1 : 0;
-      if(nPuntos){
+      if(bounds.isValid()){
         if(bounds.getNorthEast().equals(bounds.getSouthWest())){
           map.setView(bounds.getCenter(), 17, {animate:true});
         }else{
@@ -486,6 +565,15 @@ from(bucket: "${INFLUX_BUCKET}")
       const row = document.getElementById("customRangeRow");
       row.style.display = (e.target.value === "custom") ? "flex" : "none";
       if(!esTiempoReal()) detenerTiempoReal();
+    });
+
+    // ============ LIMPIAR MAPA (NUEVO) ============
+    document.getElementById("clearMapBtn").addEventListener("click", ()=>{
+      detenerTiempoReal();
+      ultimosRows = [];
+      if(layerGroup) layerGroup.clearLayers();
+      mostrarTarjetaRT(false);
+      mostrarEstado("Mapa limpiado (los datos de Influx no se han borrado, solo la vista)");
     });
 
     // ============ TIEMPO REAL ============
@@ -620,6 +708,7 @@ from(bucket: "${INFLUX_BUCKET}")
       setViewMode("mapa");
       document.getElementById("typeSelect").value = "temperatura";
       document.getElementById("rangeSelect").value = "30";
+      document.getElementById("radarCheckLabel").style.display = "flex";
       cargarMapa();
     }
 
