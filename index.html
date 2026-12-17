@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Auscult Pro v2.5</title>
+  <title>Auscult Pro v2.7</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -15,7 +15,6 @@
     *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
     body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg-color);color:var(--text-main);height:100vh;overflow:hidden}
 
-    /* ===== LOGIN ===== */
     #loginScreen{position:fixed;inset:0;background:#0d0d0d;z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px;padding:24px}
     #loginScreen.hidden{display:none}
     #loginScreen h1{font-size:1.4rem;letter-spacing:1px}
@@ -25,7 +24,7 @@
     #loginError{color:var(--danger);font-size:.85rem;min-height:1.2em}
 
     .navbar{position:absolute;top:0;left:0;right:0;height:60px;background:rgba(30,30,30,.9);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:space-between;padding:0 20px;z-index:1000;border-bottom:1px solid #333}
-    .navbar h1{font-size:1.2rem;font-weight:600;margin:0}
+    .navbar h1{font-size:1.2rem;font-weight:600;margin:0;cursor:pointer;user-select:none}
     .navbar .version{font-size:.7rem;font-weight:400;color:var(--text-muted);margin-left:6px;vertical-align:middle;letter-spacing:.5px}
     .menu-btn{background:none;border:none;color:#fff;font-size:1.8rem;cursor:pointer;padding:5px}
     .status-container{display:flex;gap:15px;align-items:center}
@@ -134,7 +133,7 @@
 </head>
 <body>
 
-  <!-- ===== LOGIN ===== -->
+  <!-- LOGIN -->
   <div id="loginScreen">
     <h1>Auscult Pro</h1>
     <div class="sub">Introduce el password para entrar</div>
@@ -146,7 +145,7 @@
   <div class="navbar">
     <div style="display:flex;align-items:center">
       <span id="statusDot" class="status-dot"></span>
-      <h1>Auscult Pro <span class="version" id="versionLabel">v2.5</span></h1>
+      <h1 id="appTitle">Auscult Pro <span class="version" id="versionLabel">v2.7</span></h1>
     </div>
     <div class="status-container">
       <div><span id="netDot" class="status-dot offline"></span><span id="netText" class="status-text">Offline</span></div>
@@ -226,6 +225,16 @@
         </select>
       </div>
 
+      <!-- ===== NUEVO: mapa base ===== -->
+      <div class="form-group">
+        <label>Mapa base</label>
+        <select id="baseMapSelectApp">
+          <option value="pnoa" selected>PNOA (IGN)</option>
+          <option value="iderioja-claro">IdeRioja claro</option>
+          <option value="iderioja-oscuro">IdeRioja oscuro</option>
+        </select>
+      </div>
+
       <div class="form-group">
         <label>Filtro Mapa por fechas (opcional)</label>
         <input type="datetime-local" id="startMapDate">
@@ -250,23 +259,7 @@
       </div>
 
       <hr style="border-color:#333;margin:20px 0">
-
-      <div class="form-group">
-        <label>Borrado selectivo (PIN 3311)</label>
-        <select id="deleteModeSelect">
-          <option value="todos" selected>Todos los modos</option>
-          <option value="temperatura">Temperatura</option>
-          <option value="linea">Tipología de línea</option>
-          <option value="firme">Estado de firme</option>
-          <option value="observacion">Observaciones</option>
-        </select>
-        <input type="datetime-local" id="deleteStartDate" style="margin-top:10px">
-        <input type="datetime-local" id="deleteEndDate" style="margin-top:10px">
-        <button id="deleteSelectiveBtn" class="btn btn-danger" style="margin-top:10px;background:none;border:1px solid var(--danger);color:var(--danger)">Borrar selección</button>
-      </div>
-
-      <hr style="border-color:#333;margin:20px 0">
-      <button id="clearLocalBtn" class="btn btn-danger" style="background:none;border:1px solid var(--danger);color:var(--danger)">Borrar TODOS los Datos Locales</button>
+      <!-- ===== ELIMINADO: botones visibles de borrado y PIN ===== -->
       <button id="logoutBtn" class="btn btn-danger" style="background:none;border:1px solid var(--warning);color:var(--warning)">Cerrar sesión</button>
       <div id="logBox" style="margin-top:20px;font-size:.7rem;color:#888;height:100px;overflow-y:auto;font-family:monospace"></div>
     </div>
@@ -274,36 +267,18 @@
 
   <script>
     // ============ VERSIÓN ============
-    const APP_VERSION = "v2.5";
+    const APP_VERSION = "v2.7";
     document.getElementById("versionLabel").textContent = APP_VERSION;
     document.title = "Auscult Pro " + APP_VERSION;
 
     // ============ LOGIN ============
-    // Password por defecto: auscult2025  (cámbialo aquí)
     const PASSWORD_PLAIN = "auscult2025";
+    function mostrarApp(){ document.getElementById("loginScreen").classList.add("hidden"); }
+    function ocultarApp(){ document.getElementById("loginScreen").classList.remove("hidden"); }
 
-    async function sha256Hex(str){
-      const enc = new TextEncoder().encode(str);
-      const buf = await crypto.subtle.digest("SHA-256", enc);
-      return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,"0")).join("");
-    }
-
-    async function comprobarPassword(pw){
-      // Comparación directa con el texto plano (simple y suficiente para uso interno)
-      return pw === PASSWORD_PLAIN;
-    }
-
-    function mostrarApp(){
-      document.getElementById("loginScreen").classList.add("hidden");
-    }
-    function ocultarApp(){
-      document.getElementById("loginScreen").classList.remove("hidden");
-    }
-
-    document.getElementById("loginBtn").addEventListener("click", async ()=>{
+    document.getElementById("loginBtn").addEventListener("click", ()=>{
       const pw = document.getElementById("loginPassword").value;
-      const ok = await comprobarPassword(pw);
-      if(ok){
+      if(pw === PASSWORD_PLAIN){
         try{ localStorage.setItem("auscult_auth","1"); }catch{}
         mostrarApp();
         arrancarApp();
@@ -321,7 +296,7 @@
       document.getElementById("loginError").textContent = "";
     });
 
-    // ============ CONFIGURACIÓN ============
+    // ============ CONFIG ============
     const INFLUX_URL    = "https://us-east-1-1.aws.cloud2.influxdata.com";
     const INFLUX_TOKEN  = "TxN7Zxn-5QsCm0oX-k_IfEcOjLNcaY_ACW9-tIdrC4eDwCe4_mhdgKyOEXNB3CVuyFM3lgJID4E3BBqoisJ8HA==";
     const INFLUX_ORG    = "5110418fbbbcb95f";
@@ -332,12 +307,34 @@
     const SERVICE_UUID        = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
     const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
 
+    const BASEMAPS = {
+      "pnoa": {
+        name: "PNOA (IGN)",
+        url: "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg",
+        attribution: '&copy; <a href="https://www.ign.es/">IGN España</a>',
+        maxZoom: 19
+      },
+      "iderioja-claro": {
+        name: "IdeRioja claro",
+        url: "https://iderioja.larioja.org/arcgis/rest/services/MapasBase/MapaBaseClaro/MapServer/tile/{z}/{y}/{x}",
+        attribution: '&copy; <a href="https://iderioja.larioja.org/">IdeRioja</a>',
+        maxZoom: 19
+      },
+      "iderioja-oscuro": {
+        name: "IdeRioja oscuro",
+        url: "https://iderioja.larioja.org/arcgis/rest/services/MapasBase/MapaBaseOscuro/MapServer/tile/{z}/{y}/{x}",
+        attribution: '&copy; <a href="https://iderioja.larioja.org/">IdeRioja</a>',
+        maxZoom: 19
+      }
+    };
+
     // ============ ESTADO ============
     let device, characteristic;
     let tempObj = null, tempAmb = null;
     let captureTimer = null, uploadTimer = null, reconnectInterval = null, wakeLock = null;
 
     let map = null, mapLayersGroup = null, mapHistory = [];
+    let baseLayer = null;
     let mapWindowMinutes = 30;
     let isMapView = false;
 
@@ -381,6 +378,72 @@
     let vibWarnTimer = null;
 
     let appStarted = false;
+
+    // ============ GESTO OCULTO DE BORRADO ============
+    // 7 toques rápidos en el título de la topbar en menos de 3 s → prompt del PIN
+    let titleTaps = [];
+    document.getElementById("appTitle").addEventListener("click", ()=>{
+      const now = Date.now();
+      titleTaps.push(now);
+      titleTaps = titleTaps.filter(t => now - t <= 3000);
+      if(titleTaps.length >= 7){
+        titleTaps = [];
+        abrirBorradoOculto();
+      }
+    });
+
+    async function abrirBorradoOculto(){
+      const pin = prompt("Introduce el PIN:");
+      if(pin !== "3311"){
+        if(pin !== null) alert("PIN incorrecto.");
+        return;
+      }
+      const opcion = prompt("¿Qué quieres borrar?\n1 = Borrar TODO\n2 = Borrado selectivo (modo + fechas)\nCancelar = no hacer nada");
+      if(opcion === null) return;
+      if(opcion.trim() === "1"){
+        if(confirm("¿Seguro que quieres borrar TODOS los datos locales?")){
+          await borrarTodos();
+          await actualizarUIPendientes();
+          mapHistory=[]; marksHistory=[];
+          actualizarMapaVisual();
+          log("Base de datos local borrada");
+          alert("Datos locales borrados.");
+        }
+      }else if(opcion.trim() === "2"){
+        const modo = prompt("Modo a borrar (temperatura / linea / firme / observacion / todos):", "todos");
+        if(modo === null) return;
+        const modoVal = (modo||"").trim().toLowerCase();
+        const modosValidos = ["temperatura","linea","firme","observacion","todos"];
+        if(!modosValidos.includes(modoVal)){
+          alert("Modo no válido. Usa: temperatura, linea, firme, observacion o todos.");
+          return;
+        }
+        const sVal = prompt("Fecha/hora inicio (YYYY-MM-DDTHH:MM) o vacío para sin límite:", "");
+        if(sVal === null) return;
+        const eVal = prompt("Fecha/hora fin (YYYY-MM-DDTHH:MM) o vacío para sin límite:", "");
+        if(eVal === null) return;
+        const start = sVal ? new Date(sVal).getTime() : 0;
+        const end   = eVal ? new Date(eVal).getTime() : Infinity;
+        const todos = await obtenerTodos();
+        const aBorrar = todos.filter(d=>{
+          const t = new Date(d.time).getTime();
+          if(t < start || t > end) return false;
+          if(modoVal === "todos") return true;
+          const kindReg = d.kind || "temperatura";
+          return kindReg === modoVal;
+        });
+        if(aBorrar.length === 0){ alert("No hay registros que coincidan."); return; }
+        if(!confirm(`Se van a borrar ${aBorrar.length} registros (modo: ${modoVal}). ¿Continuar?`)) return;
+        for(const reg of aBorrar){ await borrarRegistro(reg.id); }
+        await actualizarUIPendientes();
+        const restantes = await obtenerTodos();
+        mapHistory   = restantes.filter(d=> !d.kind || d.kind==="temperatura");
+        marksHistory = restantes.filter(d=> d.kind && d.kind!=="temperatura");
+        actualizarMapaVisual();
+        log(`Borrado selectivo: ${aBorrar.length} registros (modo ${modoVal})`);
+        alert(`Borrados ${aBorrar.length} registros.`);
+      }
+    }
 
     // ============ INDEXEDDB ============
     function initDB(){
@@ -822,11 +885,20 @@
     // ============ MAPA ============
     function initMapa(){
       map = L.map('map').setView([40.4167,-3.7037], 6);
-      L.tileLayer('https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg',{
-        maxZoom:19, attribution:'&copy; <a href="https://www.ign.es/">IGN España</a>'
-      }).addTo(map);
+      setBaseMap("pnoa");
       mapLayersGroup = L.layerGroup().addTo(map);
     }
+
+    function setBaseMap(key){
+      const bm = BASEMAPS[key] || BASEMAPS["pnoa"];
+      if(baseLayer && map) map.removeLayer(baseLayer);
+      baseLayer = L.tileLayer(bm.url, { maxZoom: bm.maxZoom, attribution: bm.attribution }).addTo(map);
+      if(mapLayersGroup && map && map.hasLayer(mapLayersGroup)) mapLayersGroup.bringToFront();
+    }
+
+    document.getElementById("baseMapSelectApp").addEventListener("change", (e)=>{
+      setBaseMap(e.target.value);
+    });
 
     const LINE_COLORS = {"M-1.1":"#34c759","M-2.1":"#ff3b30","M-2.3a":"#ff3b30","M-3.1":"#ffcc00","M-3.2":"#ffcc00"};
     const FIRME_COLORS = {1:"#34c759",2:"#a2d729",3:"#ff9500",4:"#ff3b30"};
@@ -1077,47 +1149,6 @@
     document.getElementById('closeMenuBtn').onclick = document.getElementById('overlay').onclick = ()=>{
       document.getElementById('sidebar').classList.remove('open');
       document.getElementById('overlay').classList.remove('active');
-    };
-
-    // ============ BORRADO SELECTIVO ============
-    document.getElementById('deleteSelectiveBtn').onclick = async ()=>{
-      const pin = prompt("Introduce el PIN para borrar los datos seleccionados:");
-      if(pin !== "3311"){ if(pin !== null) alert("PIN incorrecto."); return; }
-      const modo = document.getElementById('deleteModeSelect').value;
-      const sVal = document.getElementById('deleteStartDate').value;
-      const eVal = document.getElementById('deleteEndDate').value;
-      const start = sVal ? new Date(sVal).getTime() : 0;
-      const end   = eVal ? new Date(eVal).getTime() : Infinity;
-      const todos = await obtenerTodos();
-      const aBorrar = todos.filter(d=>{
-        const t = new Date(d.time).getTime();
-        if(t < start || t > end) return false;
-        if(modo === "todos") return true;
-        const kindReg = d.kind || "temperatura";
-        return kindReg === modo;
-      });
-      if(aBorrar.length === 0){ alert("No hay registros que coincidan con el filtro."); return; }
-      if(!confirm(`Se van a borrar ${aBorrar.length} registros (modo: ${modo}). ¿Continuar?`)) return;
-      for(const reg of aBorrar){ await borrarRegistro(reg.id); }
-      await actualizarUIPendientes();
-      const restantes = await obtenerTodos();
-      mapHistory   = restantes.filter(d=> !d.kind || d.kind==="temperatura");
-      marksHistory = restantes.filter(d=> d.kind && d.kind!=="temperatura");
-      actualizarMapaVisual();
-      log(`Borrado selectivo: ${aBorrar.length} registros (modo ${modo})`);
-    };
-
-    document.getElementById('clearLocalBtn').onclick = async ()=>{
-      const pin = prompt("Introduce el PIN para borrar TODOS los datos locales:");
-      if(pin === "3311"){
-        if(confirm("¿Seguro que quieres borrar TODOS los datos locales?")){
-          await borrarTodos();
-          await actualizarUIPendientes();
-          mapHistory=[]; marksHistory=[];
-          actualizarMapaVisual();
-          log("Base de datos local borrada");
-        }
-      }else if(pin!==null){ alert("PIN incorrecto."); }
     };
 
     // ============ EXPORTAR ============
@@ -1397,7 +1428,6 @@
       if(navigator.onLine) intentarSincronizar();
     }
 
-    // Al cargar: si ya hay sesión guardada, entra directamente
     window.addEventListener("load", ()=>{
       let auth = null;
       try{ auth = localStorage.getItem("auscult_auth"); }catch{}
