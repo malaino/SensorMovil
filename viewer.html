@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Auscult Pro Viewer v1.2</title>
+  <title>Auscult Pro Viewer v1.3</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -29,7 +29,6 @@
     .topbar .right{display:flex;gap:10px;align-items:center}
     .topbar button{background:none;border:1px solid #444;color:#ddd;border-radius:8px;padding:8px 10px;font-size:.85rem;cursor:pointer}
 
-    /* ===== Panel de controles (ahora ocultable) ===== */
     .panel{position:absolute;top:60px;left:0;right:0;background:rgba(24,24,24,.96);backdrop-filter:blur(8px);z-index:900;padding:12px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:end;border-bottom:1px solid #333;transition:transform .25s ease}
     .panel.hidden{transform:translateY(-100%);pointer-events:none}
     .panel .field{display:flex;flex-direction:column;gap:4px;font-size:.75rem;color:var(--text-muted);min-width:140px;flex:1}
@@ -43,7 +42,6 @@
     .layer-checks label{display:flex;align-items:center;gap:6px;font-size:.8rem;color:#ccc;cursor:pointer}
     .layer-checks input[type="checkbox"]{width:16px;height:16px;accent-color:var(--primary)}
 
-    /* ===== Botón flotante para ocultar/mostrar panel ===== */
     .panel-toggle-btn{
       position:absolute;top:68px;right:12px;z-index:950;
       width:40px;height:40px;border-radius:50%;
@@ -97,7 +95,7 @@
 
   <div class="topbar">
     <div style="display:flex;align-items:center">
-      <h1>Auscult Pro <span class="version" id="versionLabel">v1.2</span></h1>
+      <h1>Auscult Pro <span class="version" id="versionLabel">v1.3</span></h1>
     </div>
     <div class="right">
       <button id="modeToggleBtn">Último dato</button>
@@ -105,7 +103,6 @@
     </div>
   </div>
 
-  <!-- ===== NUEVO: botón flotante para ocultar/mostrar panel ===== -->
   <button class="panel-toggle-btn" id="panelToggleBtn" title="Ocultar/mostrar controles">☰</button>
 
   <div class="panel" id="panel">
@@ -130,6 +127,15 @@
         <option value="rt15">⏱ Tiempo real · últimos 15 min</option>
         <option value="rt30">⏱ Tiempo real · últimos 30 min</option>
         <option value="custom">Personalizado…</option>
+      </select>
+    </div>
+    <!-- ===== NUEVO: selector de mapa base ===== -->
+    <div class="field">
+      <label>Mapa base</label>
+      <select id="baseMapSelect">
+        <option value="pnoa" selected>PNOA (IGN)</option>
+        <option value="iderioja-claro">IdeRioja claro</option>
+        <option value="iderioja-oscuro">IdeRioja oscuro</option>
       </select>
     </div>
     <div class="row" id="customRangeRow" style="display:none">
@@ -160,7 +166,7 @@
 
   <script>
     // ============ VERSIÓN ============
-    const VIEWER_VERSION = "v1.2";
+    const VIEWER_VERSION = "v1.3";
     document.getElementById("versionLabel").textContent = VIEWER_VERSION;
     document.title = "Auscult Pro Viewer " + VIEWER_VERSION;
 
@@ -173,8 +179,31 @@
     const STATION       = "SensorMovil";
     const PASSWORD_PLAIN = "9911";
 
+    // ============ BASEMAPS ============
+    const BASEMAPS = {
+      "pnoa": {
+        name: "PNOA (IGN)",
+        url: "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg",
+        attribution: '&copy; <a href="https://www.ign.es/">IGN España</a>',
+        maxZoom: 19
+      },
+      "iderioja-claro": {
+        name: "IdeRioja claro",
+        url: "https://iderioja.larioja.org/arcgis/rest/services/MapasBase/MapaBaseClaro/MapServer/tile/{z}/{y}/{x}",
+        attribution: '&copy; <a href="https://iderioja.larioja.org/">IdeRioja</a>',
+        maxZoom: 19
+      },
+      "iderioja-oscuro": {
+        name: "IdeRioja oscuro",
+        url: "https://iderioja.larioja.org/arcgis/rest/services/MapasBase/MapaBaseOscuro/MapServer/tile/{z}/{y}/{x}",
+        attribution: '&copy; <a href="https://iderioja.larioja.org/">IdeRioja</a>',
+        maxZoom: 19
+      }
+    };
+
     // ============ ESTADO ============
     let map = null, layerGroup = null;
+    let baseLayer = null;
     let roadsLayer = null, radarLayer = null;
     let viewMode = "mapa";
     let viewerStarted = false;
@@ -333,14 +362,16 @@ from(bucket: "${INFLUX_BUCKET}")
     // ============ MAPA ============
     function initMapa(){
       map = L.map('map').setView([40.4167,-3.7037], 6);
-      L.tileLayer('https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg',{
-        maxZoom:19, attribution:'&copy; <a href="https://www.ign.es/">IGN España</a>'
-      }).addTo(map);
+
+      // Mapa base inicial (PNOA)
+      setBaseMap("pnoa");
+
       layerGroup = L.layerGroup().addTo(map);
 
-      // ===== Capa de red de carreteras (IGN WMS) - URL CORREGIDA =====
+      // ===== Capa de red de carreteras (IGN WMS) - CORREGIDA =====
       roadsLayer = L.tileLayer.wms('https://servicios.idee.es/wms-inspire/transportes', {
-        layers: 'TN_RoadTransportNetwork_RoadLink',
+        layers: 'TN.RoadTransportNetwork.RoadLink',
+        styles: '',
         format: 'image/png',
         transparent: true,
         version: '1.3.0',
@@ -349,6 +380,18 @@ from(bucket: "${INFLUX_BUCKET}")
 
       initRadarLayer();
     }
+
+    function setBaseMap(key){
+      const bm = BASEMAPS[key] || BASEMAPS["pnoa"];
+      if(baseLayer && map) map.removeLayer(baseLayer);
+      baseLayer = L.tileLayer(bm.url, { maxZoom: bm.maxZoom, attribution: bm.attribution }).addTo(map);
+      // Asegurar que las capas de datos queden por encima
+      if(layerGroup && map && map.hasLayer(layerGroup)) layerGroup.bringToFront();
+    }
+
+    document.getElementById("baseMapSelect").addEventListener("change", (e)=>{
+      setBaseMap(e.target.value);
+    });
 
     async function initRadarLayer(){
       try{
