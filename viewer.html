@@ -34,6 +34,7 @@
     .panel select,.panel input{padding:10px;border-radius:8px;border:1px solid #444;background:#2c2c2e;color:#fff;font-size:.9rem}
     .panel button.primary{background:var(--primary);border:none;color:#fff;font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
     .panel button.ghost{background:none;border:1px solid var(--success);color:var(--success);font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
+    .panel button.ghost2{background:none;border:1px solid var(--primary);color:var(--primary);font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
     .panel .row{display:flex;gap:6px;flex:1}
 
     #map{position:absolute;top:0;left:0;right:0;bottom:0;z-index:100}
@@ -51,6 +52,20 @@
     .status.show{display:block}
     .status.err{color:var(--danger)}
     .marker-label{background:rgba(0,0,0,.7);color:#fff;border-radius:6px;padding:2px 6px;font-size:.7rem;border:none;white-space:nowrap}
+
+    .rt-temp-card{
+      position:absolute;left:12px;bottom:56px;z-index:850;
+      background:rgba(20,20,20,.88);border:1px solid #333;border-radius:12px;
+      padding:10px 14px;display:none;backdrop-filter:blur(6px);
+      pointer-events:none;min-width:200px;
+    }
+    .rt-temp-card.show{display:block}
+    .rt-temp-row{display:flex;justify-content:space-between;gap:14px;font-size:.85rem;line-height:1.5}
+    .rt-temp-row .lbl{color:var(--text-muted)}
+    .rt-temp-row .val{font-weight:700;font-family:monospace}
+    .rt-temp-card .time{font-size:.7rem;color:#888;margin-top:4px;text-align:right}
+    @keyframes pulseGreen{0%{opacity:1}50%{opacity:.3}100%{opacity:1}}
+    .rt-live-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#34c759;margin-right:5px;animation:pulseGreen 1.2s infinite}
   </style>
 </head>
 <body>
@@ -66,7 +81,7 @@
   <div class="topbar">
     <div style="display:flex;align-items:center"><h1>Auscult Pro <span class="ver">Viewer</span></h1></div>
     <div class="right">
-      <button id="modeToggleBtn">Mapa</button>
+      <button id="modeToggleBtn">Último dato</button>
       <button id="logoutBtn">Salir</button>
     </div>
   </div>
@@ -90,6 +105,8 @@
         <option value="60">Última 1 hora</option>
         <option value="120">Últimas 2 horas</option>
         <option value="1440">Últimas 24 horas</option>
+        <option value="rt15">⏱ Tiempo real · últimos 15 min</option>
+        <option value="rt30">⏱ Tiempo real · últimos 30 min</option>
         <option value="custom">Personalizado…</option>
       </select>
     </div>
@@ -98,11 +115,18 @@
       <div class="field"><label>Hasta</label><input type="datetime-local" id="endDate"></div>
     </div>
     <button class="primary" id="loadBtn">Cargar</button>
-    <button class="ghost" id="temp30Btn">Temperatura firme · 30 min</button>
-    <button class="ghost" id="lastBtn">Último dato</button>
+    <button class="ghost" id="downloadCsvBtn">Descargar CSV</button>
+    <button class="ghost2" id="downloadGeoJsonBtn">Descargar GeoJSON</button>
   </div>
 
   <div id="map"></div>
+
+  <div class="rt-temp-card" id="rtTempCard">
+    <div class="rt-temp-row"><span class="lbl"><span class="rt-live-dot"></span>Firme (IR)</span><span class="val" id="rtTempObj">--</span></div>
+    <div class="rt-temp-row"><span class="lbl">Ambiente</span><span class="val" id="rtTempAmb">--</span></div>
+    <div class="time" id="rtTempTime"></div>
+  </div>
+
   <div class="content" id="lastContent"></div>
   <div class="status" id="statusBox"></div>
 
@@ -114,15 +138,19 @@
     const INFLUX_BUCKET = "Externo";
     const MEASUREMENT   = "SensorMovil";
     const STATION       = "SensorMovil";
-
-    const PASSWORD_PLAIN = "auscult2025";
+    const PASSWORD_PLAIN = "9911";
 
     // ============ ESTADO ============
     let map = null, layerGroup = null;
-    let viewMode = "mapa";       // mapa | ultimo
+    let viewMode = "mapa";
     let viewerStarted = false;
+    let rtTimer = null;
+    let rtActive = false;
 
-    // Colores
+    // Últimos datos pintados (para exportar)
+    let ultimosRows = [];
+    let ultimoTipo = "temperatura";
+
     const LINE_COLORS = {"M-1.1":"#34c759","M-2.1":"#ff3b30","M-2.3a":"#ff3b30","M-3.1":"#ffcc00","M-3.2":"#ffcc00"};
     const FIRME_COLORS = {1:"#34c759",2:"#a2d729",3:"#ff9500",4:"#ff3b30"};
 
@@ -145,12 +173,17 @@
     });
     document.getElementById("logoutBtn").addEventListener("click", ()=>{
       try{ localStorage.removeItem("auscult_viewer_auth"); }catch{}
+      detenerTiempoReal();
       ocultarApp();
       document.getElementById("loginPassword").value = "";
       document.getElementById("loginError").textContent = "";
     });
 
-    // ============ INFLUX QUERY ============
+    // ============ RANGO ============
+    function esTiempoReal(){
+      const v = document.getElementById("rangeSelect").value;
+      return v === "rt15" || v === "rt30";
+    }
     function rangoActual(){
       const v = document.getElementById("rangeSelect").value;
       if(v === "custom"){
@@ -160,16 +193,19 @@
         const endISO   = e ? new Date(e).toISOString() : new Date().toISOString();
         return {startISO, endISO};
       }
-      const mins = parseInt(v);
+      let mins = 30;
+      if(v === "rt15") mins = 15;
+      else if(v === "rt30") mins = 30;
+      else mins = parseInt(v);
       const endISO = new Date().toISOString();
       const startISO = new Date(Date.now() - mins*60*1000).toISOString();
       return {startISO, endISO};
     }
 
+    // ============ INFLUX QUERY ============
     function construirFlux(tipo){
       const {startISO, endISO} = rangoActual();
       const filterKind = (tipo === "todos") ? "" : `|> filter(fn: (r) => r.kind == "${tipo}")`;
-      // Consultamos todas las series del measurement en el rango y con kind
       return `
 from(bucket: "${INFLUX_BUCKET}")
   |> range(start: ${startISO}, stop: ${endISO})
@@ -179,6 +215,20 @@ from(bucket: "${INFLUX_BUCKET}")
   |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
   |> sort(columns: ["_time"], desc: false)
   |> limit(n: 5000)
+`;
+    }
+    function construirFluxUltimo(tipo){
+      const filterKind = (tipo === "todos") ? "" : `|> filter(fn: (r) => r.kind == "${tipo}")`;
+      return `
+from(bucket: "${INFLUX_BUCKET}")
+  |> range(start: -30d)
+  |> filter(fn: (r) => r._measurement == "${MEASUREMENT}")
+  |> filter(fn: (r) => r.station == "${STATION}")
+  ${filterKind}
+  |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> group()
+  |> sort(columns: ["_time"], desc: true)
+  |> limit(n: 1)
 `;
     }
 
@@ -200,51 +250,39 @@ from(bucket: "${INFLUX_BUCKET}")
       return parseFluxCSV(csv);
     }
 
-    // Parser CSV de Flux (cabecera con anotaciones #datatype/#group/#default)
     function parseFluxCSV(csv){
       const lines = csv.split(/\r?\n/).filter(l=>l.trim().length>0);
       const rows = [];
-      let header = null;
-      let types = null;
+      let header = null; let types = null;
       for(const line of lines){
         if(line.startsWith("#")){
-          if(line.startsWith("#datatype")){
-            // #datatype,string,long,dateTime:RFC3339,...
-            types = line.split(",").slice(1).map(s=>s.trim());
-          }
+          if(line.startsWith("#datatype")) types = line.split(",").slice(1).map(s=>s.trim());
           continue;
         }
         const cols = splitCSVLine(line);
         if(!header){ header = cols; continue; }
         const obj = {};
         for(let i=0;i<header.length;i++){
-          const key = header[i];
-          let val = cols[i];
+          const key = header[i]; let val = cols[i];
           const type = types ? (types[i]||"") : "";
-          if(val === "" || val === undefined) { obj[key] = null; continue; }
+          if(val === "" || val === undefined){ obj[key] = null; continue; }
           if(type.startsWith("dateTime")) obj[key] = val;
           else if(type === "double" || type === "long" || type === "unsignedLong" || type === "float") obj[key] = parseFloat(val);
           else obj[key] = val;
         }
-        // Ignorar filas de resultado vacías
         if(Object.keys(obj).length > 0) rows.push(obj);
       }
       return rows;
     }
     function splitCSVLine(line){
-      const out = [];
-      let cur = "";
-      let inQ = false;
+      const out = []; let cur = ""; let inQ = false;
       for(let i=0;i<line.length;i++){
         const ch = line[i];
         if(ch === '"'){
           if(inQ && line[i+1] === '"'){ cur += '"'; i++; }
           else inQ = !inQ;
-        }else if(ch === ',' && !inQ){
-          out.push(cur); cur = "";
-        }else{
-          cur += ch;
-        }
+        }else if(ch === ',' && !inQ){ out.push(cur); cur = ""; }
+        else{ cur += ch; }
       }
       out.push(cur);
       return out;
@@ -268,15 +306,42 @@ from(bucket: "${INFLUX_BUCKET}")
       mostrarEstado._t = setTimeout(()=>{ box.classList.remove("show"); }, 6000);
     }
 
-    // ============ CARGA DE DATOS ============
+    // ============ TARJETA TIEMPO REAL ============
+    function mostrarTarjetaRT(show){
+      document.getElementById("rtTempCard").classList.toggle("show", !!show);
+    }
+    function actualizarTarjetaRT(reg){
+      if(!reg) return;
+      const tObj = (reg.tempSuperficieIR !== undefined && reg.tempSuperficieIR !== null) ? parseFloat(reg.tempSuperficieIR) : null;
+      const tAmb = (reg.tempAmbienteIR !== undefined && reg.tempAmbienteIR !== null) ? parseFloat(reg.tempAmbienteIR) : null;
+      document.getElementById("rtTempObj").textContent = (tObj !== null) ? tObj.toFixed(1)+" °C" : "--";
+      document.getElementById("rtTempAmb").textContent = (tAmb !== null) ? tAmb.toFixed(1)+" °C" : "--";
+      document.getElementById("rtTempTime").textContent = reg._time ? new Date(reg._time).toLocaleTimeString() : "";
+      const el = document.getElementById("rtTempObj");
+      el.style.color = tObj !== null ? (tObj<=3 ? "#00e5ff" : (tObj>=30 ? "#ff3b30" : "#34c759")) : "#fff";
+    }
+
+    // ============ CARGA ============
     async function cargarMapa(){
       const tipo = document.getElementById("typeSelect").value;
       mostrarEstado("Consultando InfluxDB…");
       try{
         const flux = construirFlux(tipo);
         const rows = await queryInflux(flux);
+        ultimosRows = rows;
+        ultimoTipo = tipo;
         pintarMapa(rows, tipo);
         mostrarEstado(`Cargados ${rows.length} registros (${tipo})`);
+
+        if(tipo === "temperatura"){
+          try{
+            const ult = await queryInflux(construirFluxUltimo("temperatura"));
+            if(ult.length > 0){ actualizarTarjetaRT(ult[0]); mostrarTarjetaRT(true); }
+            else mostrarTarjetaRT(false);
+          }catch(e){ console.warn("último temp:", e); }
+        }else{
+          mostrarTarjetaRT(false);
+        }
       }catch(err){
         mostrarEstado("Error: " + err.message, true);
       }
@@ -285,73 +350,64 @@ from(bucket: "${INFLUX_BUCKET}")
     function pintarMapa(rows, tipo){
       layerGroup.clearLayers();
       const latlngs = [];
-      let count = 0;
+      const bounds = L.latLngBounds();
 
       rows.forEach(r=>{
         const lat = r.lat, lon = r.lon;
         if(lat === null || lon === null || isNaN(lat) || isNaN(lon)) return;
         const kind = r.kind || tipo;
-        const t = r._time;
-        const tStr = t ? new Date(t).toLocaleString() : "";
+        const tStr = r._time ? new Date(r._time).toLocaleString() : "";
 
         if(kind === "temperatura" || (r.tempSuperficieIR !== undefined && r.tempSuperficieIR !== null)){
-          const tObj = r.tempSuperficieIR;
-          const tAmb = r.tempAmbienteIR;
+          const tObj = r.tempSuperficieIR; const tAmb = r.tempAmbienteIR;
           const color = (tObj<=3)?'#00e5ff':(tObj>=30?'#ff3b30':'#4caf50');
-          const ll = [lat,lon]; latlngs.push(ll);
+          const ll = [lat,lon]; latlngs.push(ll); bounds.extend(ll);
           L.circleMarker(ll,{radius:6,fillColor:color,color:"#fff",weight:1,opacity:1,fillOpacity:.85})
             .bindPopup(`<b>${tObj!==undefined?tObj.toFixed(1)+"°C":""}</b><br>Amb: ${tAmb!==undefined?tAmb.toFixed(1)+"°C":""}<br>${tStr}`)
             .addTo(layerGroup);
-          count++;
           return;
         }
-
         if(kind === "linea"){
           const col = LINE_COLORS[r.lineType] || "#fff";
-          const ll = [lat,lon]; latlngs.push(ll);
+          const ll = [lat,lon]; latlngs.push(ll); bounds.extend(ll);
           L.circleMarker(ll,{radius:5,fillColor:col,color:"#000",weight:1,opacity:1,fillOpacity:.9})
             .bindPopup(`<b>${r.lineType||""}</b> · ${r.lineSense||""}<br>${tStr}`)
             .addTo(layerGroup);
-          count++;
           return;
         }
-
         if(kind === "firme"){
           const col = FIRME_COLORS[r.firmeLevel] || "#fff";
-          const ll = [lat,lon];
+          const ll = [lat,lon]; bounds.extend(ll);
           L.circleMarker(ll,{radius:6,fillColor:col,color:"#fff",weight:1,opacity:1,fillOpacity:.85})
             .bindPopup(`<b>Nivel ${r.firmeLevel}</b><br>Carril: ${r.lane||""}<br>Sentido: ${r.direction||""}${r.vib?"<br>Vib: "+parseFloat(r.vib).toFixed(2):""}<br>${tStr}`)
             .addTo(layerGroup);
-          count++;
           return;
         }
-
         if(kind === "observacion"){
-          const icon = L.divIcon({
-            className:"",
+          const ll = [lat,lon]; bounds.extend(ll);
+          const icon = L.divIcon({ className:"",
             html:`<div class="marker-label">${r.obsLevel?"N"+r.obsLevel+" · ":""}${r.observation||"Observación"}</div>`,
-            iconSize:[0,0], iconAnchor:[0,0]
-          });
-          L.marker([lat,lon],{icon}).addTo(layerGroup).bindPopup(`<b>${r.observation||"Observación"}</b><br>${tStr}`);
-          L.circleMarker([lat,lon],{radius:5,fillColor:"#ffcc00",color:"#000",weight:1,fillOpacity:1}).addTo(layerGroup);
-          count++;
+            iconSize:[0,0], iconAnchor:[0,0] });
+          L.marker(ll,{icon}).addTo(layerGroup).bindPopup(`<b>${r.observation||"Observación"}</b><br>${tStr}`);
+          L.circleMarker(ll,{radius:5,fillColor:"#ffcc00",color:"#000",weight:1,fillOpacity:1}).addTo(layerGroup);
           return;
         }
-
-        // Fallback genérico
-        const ll = [lat,lon];
+        const ll = [lat,lon]; bounds.extend(ll);
         L.circleMarker(ll,{radius:4,fillColor:"#888",color:"#fff",weight:1,fillOpacity:.8})
           .bindPopup(`${kind}<br>${tStr}`).addTo(layerGroup);
-        count++;
       });
 
-      if(latlngs.length > 1){
-        L.polyline(latlngs,{color:'#007aff',weight:3,opacity:.5}).addTo(layerGroup);
+      if(latlngs.length > 1) L.polyline(latlngs,{color:'#007aff',weight:3,opacity:.5}).addTo(layerGroup);
+
+      // ===== Auto-zoom a los datos =====
+      const nPuntos = bounds.isValid() ? 1 : 0;
+      if(nPuntos){
+        if(bounds.getNorthEast().equals(bounds.getSouthWest())){
+          map.setView(bounds.getCenter(), 17, {animate:true});
+        }else{
+          map.fitBounds(bounds, {padding:[40,40], animate:true});
+        }
       }
-      if(latlngs.length > 0){
-        map.flyTo(latlngs[latlngs.length-1], Math.max(16, map.getZoom()), {animate:true, duration:1.2});
-      }
-      return count;
     }
 
     // ============ ÚLTIMO DATO ============
@@ -359,19 +415,7 @@ from(bucket: "${INFLUX_BUCKET}")
       const tipo = document.getElementById("typeSelect").value;
       mostrarEstado("Consultando último dato…");
       try{
-        const kindFilter = (tipo === "todos") ? "" : `|> filter(fn: (r) => r.kind == "${tipo}")`;
-        const flux = `
-from(bucket: "${INFLUX_BUCKET}")
-  |> range(start: -30d)
-  |> filter(fn: (r) => r._measurement == "${MEASUREMENT}")
-  |> filter(fn: (r) => r.station == "${STATION}")
-  ${kindFilter}
-  |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
-  |> group()
-  |> sort(columns: ["_time"], desc: true)
-  |> limit(n: 1)
-`;
-        const rows = await queryInflux(flux);
+        const rows = await queryInflux(construirFluxUltimo(tipo));
         if(rows.length === 0){
           mostrarEstado("No hay datos", true);
           document.getElementById("lastContent").innerHTML = `<div class="last-card"><div class="t">Sin datos</div><div class="meta">No se encontró ningún registro reciente en InfluxDB.</div></div>`;
@@ -383,13 +427,11 @@ from(bucket: "${INFLUX_BUCKET}")
         mostrarEstado("Error: " + err.message, true);
       }
     }
-
     function pintarUltimo(r, tipo){
       const c = document.getElementById("lastContent");
       const kind = r.kind || tipo;
       const time = r._time ? new Date(r._time).toLocaleString() : "";
-      let titulo = "Último dato";
-      let valor = "";
+      let titulo = "Último dato"; let valor = "";
       let meta = `<b>Tipo:</b> ${kind}<br><b>Fecha:</b> ${time}`;
       if(r.lat !== undefined && r.lat !== null) meta += `<br><b>Lat:</b> ${r.lat} · <b>Lon:</b> ${r.lon}`;
       if(r.speedKmh !== undefined && r.speedKmh !== null) meta += `<br><b>Velocidad:</b> ${parseFloat(r.speedKmh).toFixed(1)} km/h`;
@@ -399,8 +441,7 @@ from(bucket: "${INFLUX_BUCKET}")
         valor = (r.tempSuperficieIR !== undefined && r.tempSuperficieIR !== null) ? parseFloat(r.tempSuperficieIR).toFixed(1)+" °C" : "—";
         meta += `<br><b>Ambiente:</b> ${(r.tempAmbienteIR!==undefined && r.tempAmbienteIR!==null)?parseFloat(r.tempAmbienteIR).toFixed(1)+" °C":"—"}`;
       }else if(kind === "linea"){
-        titulo = "Tipología de línea";
-        valor = r.lineType || "—";
+        titulo = "Tipología de línea"; valor = r.lineType || "—";
         meta += `<br><b>Sentido:</b> ${r.lineSense||"—"}`;
       }else if(kind === "firme"){
         titulo = "Estado de firme";
@@ -408,26 +449,10 @@ from(bucket: "${INFLUX_BUCKET}")
         meta += `<br><b>Carril:</b> ${r.lane||"—"} · <b>Sentido:</b> ${r.direction||"—"}`;
         if(r.vib !== undefined && r.vib !== null) meta += `<br><b>Vibración:</b> ${parseFloat(r.vib).toFixed(2)} (${r.vibSource||""})`;
       }else if(kind === "observacion"){
-        titulo = "Observación";
-        valor = r.observation || "—";
+        titulo = "Observación"; valor = r.observation || "—";
         meta += `<br><b>Nivel:</b> ${r.obsLevel||"—"}`;
       }
-
-      c.innerHTML = `<div class="last-card">
-        <div class="t">${titulo}</div>
-        <div class="v">${valor}</div>
-        <div class="meta">${meta}</div>
-        <div class="actions">
-          <button class="primary" id="lastGoMapBtn">Ver en mapa</button>
-        </div>
-      </div>`;
-      const goBtn = document.getElementById("lastGoMapBtn");
-      if(goBtn){
-        goBtn.onclick = ()=>{
-          setViewMode("mapa");
-          cargarMapa();
-        };
-      }
+      c.innerHTML = `<div class="last-card"><div class="t">${titulo}</div><div class="v">${valor}</div><div class="meta">${meta}</div></div>`;
     }
 
     // ============ VISTAS ============
@@ -440,37 +465,151 @@ from(bucket: "${INFLUX_BUCKET}")
         mapDiv.style.display = "block";
         lastDiv.classList.remove("show");
         btn.textContent = "Último dato";
+        if(esTiempoReal()) iniciarTiempoReal(); else detenerTiempoReal();
       }else{
         mapDiv.style.display = "none";
         lastDiv.classList.add("show");
         btn.textContent = "Mapa";
+        detenerTiempoReal();
       }
     }
 
     document.getElementById("modeToggleBtn").addEventListener("click", ()=>{
       if(viewMode === "mapa"){ setViewMode("ultimo"); cargarUltimo(); }
-      else { setViewMode("mapa"); }
+      else { setViewMode("mapa"); if(esTiempoReal()) iniciarTiempoReal(); }
     });
-
     document.getElementById("loadBtn").addEventListener("click", ()=>{
       setViewMode("mapa");
-      cargarMapa();
+      if(esTiempoReal()){ iniciarTiempoReal(); } else { detenerTiempoReal(); cargarMapa(); }
     });
-    document.getElementById("lastBtn").addEventListener("click", ()=>{
-      setViewMode("ultimo");
-      cargarUltimo();
-    });
-    document.getElementById("temp30Btn").addEventListener("click", ()=>{
-      document.getElementById("typeSelect").value = "temperatura";
-      document.getElementById("rangeSelect").value = "30";
-      document.getElementById("customRangeRow").style.display = "none";
-      setViewMode("mapa");
-      cargarMapa();
-    });
-
     document.getElementById("rangeSelect").addEventListener("change", (e)=>{
       const row = document.getElementById("customRangeRow");
       row.style.display = (e.target.value === "custom") ? "flex" : "none";
+      if(!esTiempoReal()) detenerTiempoReal();
+    });
+
+    // ============ TIEMPO REAL ============
+    function iniciarTiempoReal(){
+      detenerTiempoReal();
+      rtActive = true;
+      refrescarTiempoReal();
+      rtTimer = setInterval(refrescarTiempoReal, 5000);
+    }
+    function detenerTiempoReal(){
+      if(rtTimer){ clearInterval(rtTimer); rtTimer = null; }
+      rtActive = false;
+    }
+    async function refrescarTiempoReal(){
+      const tipo = document.getElementById("typeSelect").value;
+      try{
+        const rows = await queryInflux(construirFlux(tipo));
+        ultimosRows = rows;
+        ultimoTipo = tipo;
+        pintarMapa(rows, tipo);
+        if(tipo === "temperatura"){
+          const ult = await queryInflux(construirFluxUltimo("temperatura"));
+          if(ult.length > 0){ actualizarTarjetaRT(ult[0]); mostrarTarjetaRT(true); }
+          mostrarEstado(`Actualizado ${new Date().toLocaleTimeString()} (${rows.length} registros)`);
+        }else if(tipo === "firme"){
+          const ult = await queryInflux(construirFluxUltimo("firme"));
+          if(ult.length > 0){
+            const reg = ult[0];
+            document.getElementById("rtTempObj").textContent = reg.firmeLevel !== undefined ? ("N" + reg.firmeLevel) : "--";
+            document.getElementById("rtTempAmb").textContent = reg.lat !== undefined ? (parseFloat(reg.lat).toFixed(5)+", "+parseFloat(reg.lon).toFixed(5)) : "--";
+            document.getElementById("rtTempTime").textContent = reg._time ? new Date(reg._time).toLocaleTimeString() : "";
+            document.getElementById("rtTempObj").style.color = "#fff";
+            mostrarTarjetaRT(true);
+          }
+          mostrarEstado(`Actualizado ${new Date().toLocaleTimeString()} (${rows.length} registros)`);
+        }else{
+          mostrarTarjetaRT(false);
+          mostrarEstado(`Actualizado ${new Date().toLocaleTimeString()} (${rows.length} registros)`);
+        }
+      }catch(err){
+        mostrarEstado("Error: " + err.message, true);
+      }
+    }
+
+    // ============ EXPORTAR CSV / GEOJSON ============
+    function agruparLineasViewer(datos){
+      const grupos = {};
+      datos.filter(d=>d.kind==="linea").forEach(d=>{
+        const key = `${d.lineType||""}|${d.lineSense||""}`;
+        if(!grupos[key]) grupos[key] = {code:d.lineType||"", sentido:d.lineSense||"", pts:[]};
+        if(d.lon !== undefined && d.lat !== undefined) grupos[key].pts.push([d.lon, d.lat]);
+      });
+      return Object.values(grupos);
+    }
+
+    document.getElementById('downloadCsvBtn').addEventListener('click', ()=>{
+      if(!ultimosRows || ultimosRows.length === 0){
+        alert("No hay datos cargados para exportar. Pulsa Cargar primero.");
+        return;
+      }
+      let csv = "timestamp,kind,tempSuperficieIR,tempAmbienteIR,lineType,lineSense,firmeLevel,lane,direction,vib,vibSource,observation,obsLevel,lat,lon,gpsAccuracy,speedKmh,station\n";
+      ultimosRows.forEach(d=>{
+        const t = d._time || "";
+        const kind = d.kind || ultimoTipo;
+        csv += `${t},${kind},${d.tempSuperficieIR??""},${d.tempAmbienteIR??""},${d.lineType??""},${d.lineSense??""},${d.firmeLevel??""},${d.lane??""},${d.direction??""},${d.vib??""},${d.vibSource??""},"${(d.observation||"").replace(/"/g,"''")}",${d.obsLevel??""},${d.lat??""},${d.lon??""},${d.gpsAccuracy??""},${d.speedKmh??""},${STATION}\n`;
+      });
+      const blob = new Blob([csv],{type:"text/csv;charset=utf-8;"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href=url; a.download=`AuscultViewer_${Date.now()}.csv`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+      mostrarEstado(`CSV exportado (${ultimosRows.length} registros)`);
+    });
+
+    document.getElementById('downloadGeoJsonBtn').addEventListener('click', ()=>{
+      if(!ultimosRows || ultimosRows.length === 0){
+        alert("No hay datos cargados para exportar. Pulsa Cargar primero.");
+        return;
+      }
+      const features = [];
+      ultimosRows.forEach(d=>{
+        if(d.lat === undefined || d.lon === undefined) return;
+        features.push({
+          "type":"Feature",
+          "geometry":{"type":"Point","coordinates":[d.lon, d.lat]},
+          "properties":{
+            "timestamp": d._time || null,
+            "kind": d.kind || ultimoTipo,
+            "temp_superficie": d.tempSuperficieIR ?? null,
+            "temp_ambiente": d.tempAmbienteIR ?? null,
+            "line_code": d.lineType ?? null,
+            "line_sense": d.lineSense ?? null,
+            "firme_level": d.firmeLevel ?? null,
+            "lane": d.lane ?? null,
+            "direction": d.direction ?? null,
+            "vib": d.vib ?? null,
+            "vib_source": d.vibSource ?? null,
+            "observation": d.observation ?? null,
+            "obs_level": d.obsLevel ?? null,
+            "precision_gps": d.gpsAccuracy ?? null,
+            "speed_kmh": d.speedKmh ?? null
+          }
+        });
+      });
+      const lineas = agruparLineasViewer(ultimosRows);
+      lineas.forEach(g=>{
+        if(g.pts.length < 2) return;
+        features.push({
+          "type":"Feature",
+          "geometry":{"type":"LineString","coordinates": g.pts},
+          "properties":{
+            "kind":"linea_trazo",
+            "line_code": g.code,
+            "line_sense": g.sentido,
+            "n_puntos": g.pts.length,
+            "estilo": g.code === "M-1.1" ? "discontinua" : "continua"
+          }
+        });
+      });
+      const geojson = {"type":"FeatureCollection","features":features};
+      const blob = new Blob([JSON.stringify(geojson,null,2)],{type:"application/json"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href=url; a.download=`AuscultViewer_${Date.now()}.geojson`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+      mostrarEstado(`GeoJSON exportado (${features.length} features)`);
     });
 
     // ============ ARRANQUE ============
@@ -479,7 +618,6 @@ from(bucket: "${INFLUX_BUCKET}")
       viewerStarted = true;
       initMapa();
       setViewMode("mapa");
-      // Cargar por defecto temperatura últimos 30 min
       document.getElementById("typeSelect").value = "temperatura";
       document.getElementById("rangeSelect").value = "30";
       cargarMapa();
