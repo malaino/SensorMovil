@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Auscult Pro Viewer v1.1</title>
+  <title>Auscult Pro Viewer v1.2</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -25,12 +25,13 @@
 
     .topbar{position:absolute;top:0;left:0;right:0;height:60px;background:rgba(30,30,30,.95);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:1000;border-bottom:1px solid #333}
     .topbar h1{font-size:1.1rem;font-weight:600;margin:0}
-    /* ===== NUEVO: versión en el viewer ===== */
     .topbar .version{font-size:.7rem;font-weight:400;color:var(--text-muted);margin-left:6px;vertical-align:middle;letter-spacing:.5px}
     .topbar .right{display:flex;gap:10px;align-items:center}
     .topbar button{background:none;border:1px solid #444;color:#ddd;border-radius:8px;padding:8px 10px;font-size:.85rem;cursor:pointer}
 
-    .panel{position:absolute;top:60px;left:0;right:0;background:rgba(24,24,24,.96);backdrop-filter:blur(8px);z-index:900;padding:12px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:end;border-bottom:1px solid #333}
+    /* ===== Panel de controles (ahora ocultable) ===== */
+    .panel{position:absolute;top:60px;left:0;right:0;background:rgba(24,24,24,.96);backdrop-filter:blur(8px);z-index:900;padding:12px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:end;border-bottom:1px solid #333;transition:transform .25s ease}
+    .panel.hidden{transform:translateY(-100%);pointer-events:none}
     .panel .field{display:flex;flex-direction:column;gap:4px;font-size:.75rem;color:var(--text-muted);min-width:140px;flex:1}
     .panel select,.panel input{padding:10px;border-radius:8px;border:1px solid #444;background:#2c2c2e;color:#fff;font-size:.9rem}
     .panel button.primary{background:var(--primary);border:none;color:#fff;font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
@@ -38,11 +39,20 @@
     .panel button.ghost2{background:none;border:1px solid var(--primary);color:var(--primary);font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
     .panel button.ghost3{background:none;border:1px solid var(--danger);color:var(--danger);font-weight:bold;padding:10px 14px;border-radius:8px;cursor:pointer}
     .panel .row{display:flex;gap:6px;flex:1}
-
-    /* ===== NUEVO: checkboxes de capas ===== */
     .layer-checks{display:flex;gap:12px;align-items:center;flex-wrap:wrap;width:100%}
     .layer-checks label{display:flex;align-items:center;gap:6px;font-size:.8rem;color:#ccc;cursor:pointer}
     .layer-checks input[type="checkbox"]{width:16px;height:16px;accent-color:var(--primary)}
+
+    /* ===== Botón flotante para ocultar/mostrar panel ===== */
+    .panel-toggle-btn{
+      position:absolute;top:68px;right:12px;z-index:950;
+      width:40px;height:40px;border-radius:50%;
+      background:rgba(40,40,40,.85);border:1px solid rgba(255,255,255,.25);
+      color:#ddd;font-size:1.2rem;display:flex;align-items:center;justify-content:center;
+      cursor:pointer;backdrop-filter:blur(6px);
+      transition:transform .15s, background .2s;
+    }
+    .panel-toggle-btn:active{transform:scale(.92);background:rgba(60,60,60,.95)}
 
     #map{position:absolute;top:0;left:0;right:0;bottom:0;z-index:100}
     .content{position:absolute;top:60px;left:0;right:0;bottom:0;z-index:100;overflow:auto;padding:140px 16px 40px;display:none}
@@ -87,13 +97,16 @@
 
   <div class="topbar">
     <div style="display:flex;align-items:center">
-      <h1>Auscult Pro <span class="version" id="versionLabel">v1.1</span></h1>
+      <h1>Auscult Pro <span class="version" id="versionLabel">v1.2</span></h1>
     </div>
     <div class="right">
       <button id="modeToggleBtn">Último dato</button>
       <button id="logoutBtn">Salir</button>
     </div>
   </div>
+
+  <!-- ===== NUEVO: botón flotante para ocultar/mostrar panel ===== -->
+  <button class="panel-toggle-btn" id="panelToggleBtn" title="Ocultar/mostrar controles">☰</button>
 
   <div class="panel" id="panel">
     <div class="field">
@@ -128,7 +141,6 @@
     <button class="ghost2" id="downloadGeoJsonBtn">Descargar GeoJSON</button>
     <button class="ghost3" id="clearMapBtn">Limpiar mapa</button>
 
-    <!-- ===== NUEVO: capas adicionales ===== -->
     <div class="layer-checks">
       <label><input type="checkbox" id="roadsLayerCheck"> Red de carreteras (IGN)</label>
       <label id="radarCheckLabel"><input type="checkbox" id="radarLayerCheck"> Radar meteorológico (tiempo real)</label>
@@ -148,7 +160,7 @@
 
   <script>
     // ============ VERSIÓN ============
-    const VIEWER_VERSION = "v1.1";
+    const VIEWER_VERSION = "v1.2";
     document.getElementById("versionLabel").textContent = VIEWER_VERSION;
     document.title = "Auscult Pro Viewer " + VIEWER_VERSION;
 
@@ -168,6 +180,7 @@
     let viewerStarted = false;
     let rtTimer = null;
     let rtActive = false;
+    let panelVisible = true;
 
     let ultimosRows = [];
     let ultimoTipo = "temperatura";
@@ -198,6 +211,14 @@
       ocultarApp();
       document.getElementById("loginPassword").value = "";
       document.getElementById("loginError").textContent = "";
+    });
+
+    // ============ OCULTAR/MOSTRAR PANEL ============
+    document.getElementById("panelToggleBtn").addEventListener("click", ()=>{
+      panelVisible = !panelVisible;
+      const panel = document.getElementById("panel");
+      panel.classList.toggle("hidden", !panelVisible);
+      document.getElementById("panelToggleBtn").textContent = panelVisible ? "☰" : "▾";
     });
 
     // ============ RANGO ============
@@ -317,8 +338,8 @@ from(bucket: "${INFLUX_BUCKET}")
       }).addTo(map);
       layerGroup = L.layerGroup().addTo(map);
 
-      // ===== Capa de red de carreteras (IGN WMS) =====
-      roadsLayer = L.tileLayer.wms('https://www.ign.es/wms-inspire/redes-transporte', {
+      // ===== Capa de red de carreteras (IGN WMS) - URL CORREGIDA =====
+      roadsLayer = L.tileLayer.wms('https://servicios.idee.es/wms-inspire/transportes', {
         layers: 'TN_RoadTransportNetwork_RoadLink',
         format: 'image/png',
         transparent: true,
@@ -326,9 +347,6 @@ from(bucket: "${INFLUX_BUCKET}")
         attribution: '&copy; IGN España'
       });
 
-      // ===== Capa de radar meteorológico (RainViewer) =====
-      // Los tiles de radar de RainViewer se actualizan cada ~10 min.
-      // Usamos el timestamp más reciente disponible vía su API pública.
       initRadarLayer();
     }
 
@@ -349,7 +367,6 @@ from(bucket: "${INFLUX_BUCKET}")
       }
     }
 
-    // Activar/desactivar capas
     document.getElementById('roadsLayerCheck').addEventListener('change', (e)=>{
       if(!map) return;
       if(e.target.checked){
@@ -368,7 +385,6 @@ from(bucket: "${INFLUX_BUCKET}")
       }
     });
 
-    // El radar solo tiene sentido en modo Temperatura
     document.getElementById('typeSelect').addEventListener('change', (e)=>{
       const isTemp = e.target.value === "temperatura";
       document.getElementById('radarCheckLabel').style.display = isTemp ? "flex" : "none";
@@ -567,7 +583,7 @@ from(bucket: "${INFLUX_BUCKET}")
       if(!esTiempoReal()) detenerTiempoReal();
     });
 
-    // ============ LIMPIAR MAPA (NUEVO) ============
+    // ============ LIMPIAR MAPA ============
     document.getElementById("clearMapBtn").addEventListener("click", ()=>{
       detenerTiempoReal();
       ultimosRows = [];
