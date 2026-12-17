@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Auscult Pro v2.1</title>
+  <title>Auscult Pro v2.3</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -17,7 +17,6 @@
 
     .navbar{position:absolute;top:0;left:0;right:0;height:60px;background:rgba(30,30,30,.9);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:space-between;padding:0 20px;z-index:1000;border-bottom:1px solid #333}
     .navbar h1{font-size:1.2rem;font-weight:600;margin:0}
-    /* ===== NUEVO: versión junto al nombre ===== */
     .navbar .version{font-size:.7rem;font-weight:400;color:var(--text-muted);margin-left:6px;vertical-align:middle;letter-spacing:.5px}
     .menu-btn{background:none;border:none;color:#fff;font-size:1.8rem;cursor:pointer;padding:5px}
     .status-container{display:flex;gap:15px;align-items:center}
@@ -70,12 +69,21 @@
     .line-btn[data-code="M-2.3a"]{grid-column:2;grid-row:3}
 
     .state-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
-    .state-btn{padding:16px 4px;border-radius:12px;border:2px solid #444;background:#2c2c2e;color:#ddd;font-size:.85rem;cursor:pointer;text-align:center}
+    .state-btn{padding:16px 4px;border-radius:12px;border:2px solid #444;background:#2c2c2e;color:#ddd;font-size:.85rem;cursor:pointer;text-align:center;transition:transform .1s, box-shadow .2s}
     .state-btn.active{color:#111;font-weight:bold}
     .state-btn[data-n="1"].active{background:var(--n1);border-color:var(--n1)}
     .state-btn[data-n="2"].active{background:var(--n2);border-color:var(--n2)}
     .state-btn[data-n="3"].active{background:var(--n3);border-color:var(--n3)}
     .state-btn[data-n="4"].active{background:var(--n4);border-color:var(--n4)}
+
+    /* ===== NUEVO: flash de cambio de nivel ===== */
+    @keyframes flashPop{
+      0%   { transform:scale(1);   box-shadow:0 0 0 0 rgba(255,255,255,0.0); }
+      30%  { transform:scale(1.10); box-shadow:0 0 0 6px rgba(255,255,255,0.35); }
+      100% { transform:scale(1);   box-shadow:0 0 0 0 rgba(255,255,255,0.0); }
+    }
+    .state-btn.flash{ animation: flashPop .55s ease-out; }
+
     .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
     .row2 select{padding:12px;border-radius:8px;border:1px solid #444;background:#2c2c2e;color:#fff;font-size:1rem}
 
@@ -94,6 +102,11 @@
     .vib-level input[type="range"]{flex:1}
     .vib-readout{font-size:.8rem;color:#9fd0ff;font-family:monospace}
     .vib-state{font-size:.72rem;color:#888}
+
+    .vib-bar{height:8px;border-radius:4px;background:#333;overflow:hidden}
+    .vib-bar-fill{height:100%;width:0%;background:var(--success);transition:width .1s linear}
+    .vib-warn{font-size:.72rem;color:var(--warning);display:none}
+    .vib-warn.show{display:block}
 
     #viewMapa{position:absolute;top:60px;bottom:0;left:0;right:0;transform:translateY(100%);transition:transform .3s;z-index:500;background:#222}
     #viewMapa.active{transform:translateY(0)}
@@ -129,7 +142,7 @@
   <div class="navbar">
     <div style="display:flex;align-items:center">
       <span id="statusDot" class="status-dot"></span>
-      <h1>Auscult Pro <span class="version" id="versionLabel">v2.1</span></h1>
+      <h1>Auscult Pro <span class="version" id="versionLabel">v2.3</span></h1>
     </div>
     <div class="status-container">
       <div><span id="netDot" class="status-dot offline"></span><span id="netText" class="status-text">Offline</span></div>
@@ -249,7 +262,7 @@
 
   <script>
     // ============ VERSIÓN ============
-    const APP_VERSION = "v2.1";
+    const APP_VERSION = "v2.3";
     document.getElementById("versionLabel").textContent = APP_VERSION;
     document.title = "Auscult Pro " + APP_VERSION;
 
@@ -294,14 +307,19 @@
     // ===== Vibración =====
     let vibSource = "off";
     let vibSensor = "accel";
-    let vibThreshold = 2.5;
-    let vibDurationMs = 400;
+    let vibThreshold = 1.2;
+    let vibDurationMs = 120;    // ahora es el anti-rebote (ms) entre cambios
+    let vibSmooth = 0;
     let vibLastValue = 0;
     let vibLastTrigger = 0;
-    let vibAboveSince = 0;
+    let vibLastDir = 0;         // +1 subida, -1 bajada, 0 sin cambio
+    let vibLowSince = 0;        // para bajada sostenida
     let vibBleValue = null;
     let vibMotionHandler = null;
     let vibMotionAttached = false;
+    let vibEventCount = 0;
+    let vibLastEventAt = 0;
+    let vibWarnTimer = null;
 
     // ============ INDEXEDDB ============
     function initDB(){
@@ -445,13 +463,31 @@
       if(elAmb && tAmb!==null && tAmb!==undefined) elAmb.textContent = tAmb.toFixed(1);
     }
 
-    // ============ VIBRACIÓN ============
+    // ============ VIBRACIÓN (v2.3) ============
+    function actualizarBarraVib(valor){
+      const fill = document.getElementById("vibBarFill");
+      if(!fill) return;
+      const pct = Math.min(100, Math.max(0, (valor / (vibThreshold*2.5)) * 100));
+      fill.style.width = pct + "%";
+      let col = "#34c759";
+      if(valor >= vibThreshold*2.5) col = "#ff3b30";
+      else if(valor >= vibThreshold*1.5) col = "#ff9500";
+      else if(valor >= vibThreshold) col = "#ffcc00";
+      fill.style.background = col;
+    }
+
     function manejarVibracion(valor, origen){
-      vibLastValue = valor;
+      vibEventCount++;
+      vibLastEventAt = Date.now();
+      // Suavizado EMA
+      vibSmooth = vibSmooth * 0.65 + valor * 0.35;
+      vibLastValue = vibSmooth;
+
       const ro = document.getElementById("vibReadout");
       if(ro){
-        ro.textContent = `vib: ${valor.toFixed(2)} (umbral ${vibThreshold}) · estado: ${activeFirmeState?"N"+activeFirmeState:"ninguno"}`;
+        ro.textContent = `vib: ${vibSmooth.toFixed(2)} (umbral ${vibThreshold}) · estado: ${activeFirmeState?"N"+activeFirmeState:"ninguno"}`;
       }
+      actualizarBarraVib(vibSmooth);
 
       if(workMode !== "firme") return;
       if(vibSource === "off") return;
@@ -459,25 +495,47 @@
       if(activeFirmeState === null) return;
 
       const ahora = Date.now();
-      if(valor >= vibThreshold){
-        if(!vibAboveSince) vibAboveSince = ahora;
-        if(ahora - vibAboveSince >= vibDurationMs){
-          if(ahora - vibLastTrigger > 1500){
-            vibLastTrigger = ahora;
-            subirEstadoFirmePorVibracion(valor, origen);
-            vibAboveSince = 0;
-          }
+      const antiRebote = Math.max(400, vibDurationMs);
+
+      // ---- SUBIDA por magnitud ----
+      if(vibSmooth >= vibThreshold){
+        vibLowSince = 0;
+        if(ahora - vibLastTrigger < antiRebote) return;
+
+        // Escalones: 1x umbral → +1, 1.5x → +2, 2.5x → +3
+        let delta = 1;
+        if(vibSmooth >= vibThreshold*2.5) delta = 3;
+        else if(vibSmooth >= vibThreshold*1.5) delta = 2;
+
+        const nuevo = Math.min(4, activeFirmeState + delta);
+        if(nuevo !== activeFirmeState){
+          vibLastTrigger = ahora;
+          vibLastDir = +1;
+          aplicarCambioNivel(nuevo, vibSmooth, origen, "subida");
+        }
+        return;
+      }
+
+      // ---- BAJADA por calma sostenida ----
+      // Si el valor está muy por debajo (umbral*0.4) durante 2*duración, baja 1 nivel
+      const lowThreshold = vibThreshold * 0.4;
+      if(vibSmooth <= lowThreshold && activeFirmeState > 1){
+        if(!vibLowSince) vibLowSince = ahora;
+        if(ahora - vibLowSince >= (vibDurationMs*2) && (ahora - vibLastTrigger >= antiRebote)){
+          const nuevo = Math.max(1, activeFirmeState - 1);
+          vibLastTrigger = ahora;
+          vibLowSince = 0;
+          vibLastDir = -1;
+          aplicarCambioNivel(nuevo, vibSmooth, origen, "bajada");
         }
       }else{
-        vibAboveSince = 0;
+        vibLowSince = 0;
       }
     }
 
-    function subirEstadoFirmePorVibracion(valor, origen){
-      const actual = activeFirmeState || 1;
-      const nuevo = Math.min(4, actual + 1);
+    function aplicarCambioNivel(nuevo, valor, origen, tipo){
       activeFirmeState = nuevo;
-      log(`Vibración ${valor.toFixed(2)} (${origen}) → firme N${nuevo}`);
+      log(`Vibración ${valor.toFixed(2)} (${origen}) → ${tipo} a firme N${nuevo}`);
       capturarMarca("firme", {
         nivel: activeFirmeState,
         carril: activeLane,
@@ -485,34 +543,55 @@
         vib: valor,
         vibSource: origen
       });
-      renderVisor();
+      renderVisor(true); // true = con flash
     }
 
     function iniciarVibracion(){
       detenerVibracion();
+      vibEventCount = 0;
+      vibLastEventAt = 0;
+      vibSmooth = 0;
+      vibLowSince = 0;
       if(vibSource === "off") return;
 
       if(vibSource === "mobile"){
         if(!('DeviceMotionEvent' in window)){
           log("DeviceMotion no soportado en este dispositivo");
+          mostrarAvisoVib("Acelerómetro no disponible en este navegador. Usa Safari o fuente BLE.");
           return;
         }
         const attach = ()=>{
           if(vibMotionAttached) return;
           vibMotionHandler = (ev)=>{
-            const a = ev.acceleration || ev.accelerationIncludingGravity;
-            if(!a) return;
-            const mag = Math.sqrt((a.x||0)**2 + (a.y||0)**2 + (a.z||0)**2);
+            const a = ev.acceleration;
+            let mag;
+            if(a && (a.x!==null || a.y!==null || a.z!==null)){
+              mag = Math.sqrt((a.x||0)**2 + (a.y||0)**2 + (a.z||0)**2);
+            }else{
+              const g = ev.accelerationIncludingGravity;
+              if(!g) return;
+              const m = Math.sqrt((g.x||0)**2 + (g.y||0)**2 + (g.z||0)**2);
+              mag = Math.abs(m - 9.81);
+            }
             manejarVibracion(mag, "mobile");
           };
           window.addEventListener("devicemotion", vibMotionHandler);
           vibMotionAttached = true;
-          log("Vibración móvil activada (acceleration sin gravedad)");
+          log("Vibración móvil activada");
+          if(vibWarnTimer) clearTimeout(vibWarnTimer);
+          vibWarnTimer = setTimeout(()=>{
+            if(vibEventCount === 0){
+              mostrarAvisoVib("No llegan eventos de movimiento. En iOS usa Safari; en Android revisa permisos de sensores.");
+            }
+          }, 2000);
         };
         if(typeof DeviceMotionEvent.requestPermission === "function"){
           DeviceMotionEvent.requestPermission().then(state=>{
             if(state === "granted") attach();
-            else log("Permiso de movimiento denegado");
+            else {
+              log("Permiso de movimiento denegado");
+              mostrarAvisoVib("Permiso de movimiento denegado. Actívalo en Ajustes del navegador.");
+            }
           }).catch(err=>log("Error permiso movimiento: "+err.message));
         }else{
           attach();
@@ -532,8 +611,18 @@
       }
       vibMotionHandler = null;
       vibMotionAttached = false;
-      vibAboveSince = 0;
+      vibLowSince = 0;
       vibBleValue = null;
+      if(vibWarnTimer){ clearTimeout(vibWarnTimer); vibWarnTimer = null; }
+    }
+
+    function mostrarAvisoVib(msg){
+      const w = document.getElementById("vibWarn");
+      if(w){ w.textContent = "⚠️ " + msg; w.classList.add("show"); }
+    }
+    function ocultarAvisoVib(){
+      const w = document.getElementById("vibWarn");
+      if(w){ w.classList.remove("show"); w.textContent = ""; }
     }
 
     // ============ CAPTURA TEMPERATURA ============
@@ -561,7 +650,7 @@
     // ===== Captura de marca con interpolación =====
     function capturarMarca(kind, payload, geoOverride = null){
       const now = Date.now();
-      if(now - lastMarkTime < 800){ log("Espera un instante antes de marcar otra vez"); return; }
+      if(now - lastMarkTime < 500){ log("Espera un instante antes de marcar otra vez"); return; }
       lastMarkTime = now;
 
       const hacer = (lat, lon, acc) => {
@@ -1164,7 +1253,7 @@
       {code:"M-3.2",  name:"Mixta der.",   desc:"Adelantar sentido opuesto"}
     ];
 
-    function renderVisor(){
+    function renderVisor(flash = false){
       const v = document.getElementById('viewVisor');
 
       if(workMode === "temperatura"){
@@ -1246,7 +1335,8 @@
           <div class="state-grid">`;
         estados.forEach(e=>{
           const act = activeFirmeState===e.n ? ' active' : '';
-          html += `<div class="state-btn${act}" data-n="${e.n}">
+          const fl  = (flash && activeFirmeState===e.n && vibLastDir!==0) ? ' flash' : '';
+          html += `<div class="state-btn${act}${fl}" data-n="${e.n}">
             <b>N${e.n}</b><br>${e.name}<br><small>${e.desc}</small></div>`;
         });
         html += `</div>
@@ -1276,15 +1366,17 @@
             </div>
             <div class="vib-level">
               <span>Umbral</span>
-              <input type="range" id="vibThresholdRange" min="0.5" max="10" step="0.1" value="${vibThreshold}">
-              <input type="number" id="vibThresholdNumber" min="0.5" max="10" step="0.1" value="${vibThreshold}" style="width:70px">
+              <input type="range" id="vibThresholdRange" min="0.3" max="10" step="0.1" value="${vibThreshold}">
+              <input type="number" id="vibThresholdNumber" min="0.3" max="10" step="0.1" value="${vibThreshold}" style="width:70px">
             </div>
             <div class="vib-level">
-              <span>Duración (ms)</span>
-              <input type="number" id="vibDurationNumber" min="100" max="3000" step="50" value="${vibDurationMs}" style="width:90px">
+              <span>Anti-rebote (ms)</span>
+              <input type="number" id="vibDurationNumber" min="50" max="3000" step="50" value="${vibDurationMs}" style="width:90px">
             </div>
+            <div class="vib-bar"><div class="vib-bar-fill" id="vibBarFill"></div></div>
             <div class="vib-readout" id="vibReadout">vib: -- (umbral ${vibThreshold})</div>
             <div class="vib-state">Fuente: <b>${vibSource}</b> · Sensor: <b>${vibSensor}</b></div>
+            <div class="vib-warn" id="vibWarn"></div>
           </div>
           <div class="hint">Activo: <b>${activeFirmeState?"Nivel "+activeFirmeState:"ninguno"}</b> · ${activeLane} · ${activeDirection}</div>
         </div>`;
@@ -1327,15 +1419,17 @@
           vibThrNum.value = vibThreshold;
           guardarVibConfig();
           const ro = document.getElementById('vibReadout');
-          if(ro) ro.textContent = `vib: ${vibLastValue.toFixed(2)} (umbral ${vibThreshold}) · estado: ${activeFirmeState?"N"+activeFirmeState:"ninguno"}`;
+          if(ro) ro.textContent = `vib: ${vibSmooth.toFixed(2)} (umbral ${vibThreshold}) · estado: ${activeFirmeState?"N"+activeFirmeState:"ninguno"}`;
+          actualizarBarraVib(vibSmooth);
         };
         vibThrRng.oninput = (e)=> syncThr(e.target.value);
         vibThrNum.onchange = (e)=> syncThr(e.target.value);
         vibDurNum.onchange = (e)=>{
           vibDurationMs = parseInt(e.target.value);
           guardarVibConfig();
-          log(`Vibración duración: ${vibDurationMs} ms`);
+          log(`Vibración anti-rebote: ${vibDurationMs} ms`);
         };
+        actualizarBarraVib(vibSmooth);
         return;
       }
 
