@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Auscult Pro Viewer v1.3</title>
+  <title>Auscult Pro Viewer v1.4</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -95,7 +95,7 @@
 
   <div class="topbar">
     <div style="display:flex;align-items:center">
-      <h1>Auscult Pro <span class="version" id="versionLabel">v1.3</span></h1>
+      <h1>Auscult Pro <span class="version" id="versionLabel">v1.4</span></h1>
     </div>
     <div class="right">
       <button id="modeToggleBtn">Último dato</button>
@@ -129,7 +129,6 @@
         <option value="custom">Personalizado…</option>
       </select>
     </div>
-    <!-- ===== NUEVO: selector de mapa base ===== -->
     <div class="field">
       <label>Mapa base</label>
       <select id="baseMapSelect">
@@ -166,7 +165,7 @@
 
   <script>
     // ============ VERSIÓN ============
-    const VIEWER_VERSION = "v1.3";
+    const VIEWER_VERSION = "v1.4";
     document.getElementById("versionLabel").textContent = VIEWER_VERSION;
     document.title = "Auscult Pro Viewer " + VIEWER_VERSION;
 
@@ -179,7 +178,7 @@
     const STATION       = "SensorMovil";
     const PASSWORD_PLAIN = "9911";
 
-    // ============ BASEMAPS ============
+    // ============ BASEMAPS (URLs actualizadas) ============
     const BASEMAPS = {
       "pnoa": {
         name: "PNOA (IGN)",
@@ -189,14 +188,14 @@
       },
       "iderioja-claro": {
         name: "IdeRioja claro",
-        url: "https://iderioja.larioja.org/arcgis/rest/services/MapasBase/MapaBaseClaro/MapServer/tile/{z}/{y}/{x}",
-        attribution: '&copy; <a href="https://iderioja.larioja.org/">IdeRioja</a>',
+        url: "https://rts.larioja.org/mapa-base/rioja_claro/{z}/{x}/{y}.png",
+        attribution: '&copy; <a href="https://rts.larioja.org/">IDErioja</a>',
         maxZoom: 19
       },
       "iderioja-oscuro": {
         name: "IdeRioja oscuro",
-        url: "https://iderioja.larioja.org/arcgis/rest/services/MapasBase/MapaBaseOscuro/MapServer/tile/{z}/{y}/{x}",
-        attribution: '&copy; <a href="https://iderioja.larioja.org/">IdeRioja</a>',
+        url: "https://rts.larioja.org/mapa-base/rioja_oscuro/{z}/{x}/{y}.png",
+        attribution: '&copy; <a href="https://rts.larioja.org/">IDErioja</a>',
         maxZoom: 19
       }
     };
@@ -362,13 +361,10 @@ from(bucket: "${INFLUX_BUCKET}")
     // ============ MAPA ============
     function initMapa(){
       map = L.map('map').setView([40.4167,-3.7037], 6);
-
-      // Mapa base inicial (PNOA)
       setBaseMap("pnoa");
-
       layerGroup = L.layerGroup().addTo(map);
 
-      // ===== Capa de red de carreteras (IGN WMS) - CORREGIDA =====
+      // Red de carreteras IGN (nombre de capa corregido)
       roadsLayer = L.tileLayer.wms('https://servicios.idee.es/wms-inspire/transportes', {
         layers: 'TN.RoadTransportNetwork.RoadLink',
         styles: '',
@@ -385,7 +381,6 @@ from(bucket: "${INFLUX_BUCKET}")
       const bm = BASEMAPS[key] || BASEMAPS["pnoa"];
       if(baseLayer && map) map.removeLayer(baseLayer);
       baseLayer = L.tileLayer(bm.url, { maxZoom: bm.maxZoom, attribution: bm.attribution }).addTo(map);
-      // Asegurar que las capas de datos queden por encima
       if(layerGroup && map && map.hasLayer(layerGroup)) layerGroup.bringToFront();
     }
 
@@ -412,11 +407,8 @@ from(bucket: "${INFLUX_BUCKET}")
 
     document.getElementById('roadsLayerCheck').addEventListener('change', (e)=>{
       if(!map) return;
-      if(e.target.checked){
-        if(roadsLayer) roadsLayer.addTo(map);
-      }else{
-        if(roadsLayer) map.removeLayer(roadsLayer);
-      }
+      if(e.target.checked){ if(roadsLayer) roadsLayer.addTo(map); }
+      else { if(roadsLayer) map.removeLayer(roadsLayer); }
     });
     document.getElementById('radarLayerCheck').addEventListener('change', (e)=>{
       if(!map) return;
